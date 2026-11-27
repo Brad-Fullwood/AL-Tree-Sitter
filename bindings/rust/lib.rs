@@ -16,6 +16,43 @@ use tree_sitter_language::LanguageFn;
 
 extern "C" {
     fn tree_sitter_al() -> *const ();
+    fn tree_sitter_al_set_preprocessor_symbols(symbols: *const std::ffi::c_char) -> bool;
+}
+
+/// Run `parse` with `symbols` as the defined preprocessor symbols.
+///
+/// The scanner reads the symbols when a parse starts, from a list kept per
+/// thread, so call the parser inside `parse` on the same thread. The list is
+/// cleared when `parse` returns or panics, so calls do not nest. Symbols are matched
+/// case-insensitively, and an in-source `#define` or `#undef` overrides them for
+/// the rest of the file. Symbols that contain a separator (whitespace, `,` or
+/// `;`) or a NUL byte are skipped.
+pub fn with_preprocessor_symbols<S: AsRef<str>, R>(symbols: &[S], parse: impl FnOnce() -> R) -> R {
+    struct Clear;
+    impl Drop for Clear {
+        fn drop(&mut self) {
+            // SAFETY: a null pointer clears the thread's list.
+            unsafe { tree_sitter_al_set_preprocessor_symbols(std::ptr::null()) };
+        }
+    }
+
+    let list = symbols
+        .iter()
+        .map(AsRef::as_ref)
+        .filter(|symbol| {
+            !symbol.is_empty()
+                && !symbol
+                    .chars()
+                    .any(|c| c.is_whitespace() || c == ',' || c == ';' || c == '\0')
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    let list = std::ffi::CString::new(list).expect("NUL bytes were filtered out");
+    let _clear = Clear;
+    // SAFETY: `list` is a valid C string. The scanner copies it, and an empty
+    // string clears the list.
+    unsafe { tree_sitter_al_set_preprocessor_symbols(list.as_ptr()) };
+    parse()
 }
 
 /// The tree-sitter [`LanguageFn`] for this grammar.
@@ -66,6 +103,28 @@ mod corpus_queries;
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn preprocessor_symbols_apply_to_the_parse_inside_the_call() {
+        let source = "codeunit 50100 C\n{\n#if CLEAN24\n    procedure NewApi()\n    begin\n    end;\n#endif\n}\n";
+        let mut parser = tree_sitter::Parser::new();
+        parser.set_language(&super::LANGUAGE.into()).unwrap();
+        let has_procedure = |parser: &mut tree_sitter::Parser| {
+            let tree = parser.parse(source, None).unwrap();
+            tree.root_node().to_sexp().contains("procedure_declaration")
+        };
+
+        assert!(super::with_preprocessor_symbols(&["clean24"], || {
+            has_procedure(&mut parser)
+        }));
+        assert!(
+            !has_procedure(&mut parser),
+            "the list is cleared after the call"
+        );
+        assert!(!super::with_preprocessor_symbols(&["CLEAN25"], || {
+            has_procedure(&mut parser)
+        }));
+    }
+
     use tree_sitter::{Node, Parser, Query, QueryCursor, StreamingIterator, Tree};
 
     /// One representative declaration per AL object kind, in the single-object

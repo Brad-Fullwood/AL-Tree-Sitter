@@ -100,11 +100,15 @@ tree-sitter test
 ## Preprocessor symbols
 
 `#define` and `#undef` in the source update the scanner's symbol table, so a
-later `#if` sees them. Symbols can also be supplied externally through the
-`AL_TS_DEFINES` environment variable (whitespace-, comma-, or semicolon-
-separated). An in-source `#define`/`#undef` overrides the environment value for
-the rest of the file. `AL_TS_UNKNOWN_TRUE` controls whether an unknown symbol
-evaluates to true (default: false).
+later `#if` sees them. The project's symbols (`preprocessorSymbols` in
+`app.json`) are passed per parse. From Rust, wrap the parse call in
+`tree_sitter_al_bc::with_preprocessor_symbols(&symbols, || parser.parse(..))`.
+From C, call `tree_sitter_al_set_preprocessor_symbols("A,B")` on the parsing
+thread before `ts_parser_parse` and `tree_sitter_al_set_preprocessor_symbols(NULL)`
+after it. The list is separated by whitespace, commas or semicolons. An
+in-source `#define`/`#undef` overrides a project symbol for the rest of the file.
+`AL_TS_UNKNOWN_TRUE` controls whether an unknown symbol evaluates to true
+(default: false). The wasm build has no project symbols.
 
 ## Rust binding
 
