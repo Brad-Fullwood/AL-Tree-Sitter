@@ -129,6 +129,38 @@ mod tests {
         }));
     }
 
+    /// `#if` levels past the 64 tracked frames are counted. Their `#else` and
+    /// `#endif` leave the tracked frames alone. 66 levels: 63 active, an
+    /// inactive 64th, two past the limit.
+    #[test]
+    fn if_nesting_past_64_levels_keeps_the_tracked_frames() {
+        let mut source =
+            String::from("#define ACTIVE\ncodeunit 50100 T\n{\n    procedure P()\n    begin\n");
+        source.push_str(&"#if ACTIVE\n".repeat(63));
+        source.push_str(
+            "#if MISSING\n#if OTHER\n#if DEEP\n        Deep();\n#endif\n        InOverflow();\n\
+             #else\n        InOverflowElse();\n#endif\n        Hidden();\n#endif\n        Shown63();\n",
+        );
+        source.push_str(&"#endif\n".repeat(63));
+        source.push_str("        Shown();\n    end;\n}\n");
+
+        let mut parser = tree_sitter::Parser::new();
+        parser.set_language(&super::LANGUAGE.into()).unwrap();
+        let tree = parser.parse(&source, None).unwrap();
+        let mut calls = Vec::new();
+        let mut stack = vec![tree.root_node()];
+        while let Some(node) = stack.pop() {
+            if node.kind() == "statement" {
+                calls.push(node.utf8_text(source.as_bytes()).unwrap().to_string());
+                continue;
+            }
+            let mut cursor = node.walk();
+            stack.extend(node.children(&mut cursor));
+        }
+        calls.sort();
+        assert_eq!(calls, ["Shown()", "Shown63()"]);
+    }
+
     #[test]
     fn the_128th_project_symbol_is_defined() {
         let source = "codeunit 50100 C\n{\n#if SYM127\n    procedure NewApi()\n    begin\n    end;\n#endif\n}\n";

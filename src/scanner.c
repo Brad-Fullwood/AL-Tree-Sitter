@@ -249,7 +249,7 @@ typedef enum {
 
 // In-source #define/#undef overrides. Bounded so the serialized scanner state
 // always fits TREE_SITTER_SERIALIZATION_BUFFER_SIZE:
-//   1 + MAX_IF_DEPTH + 1 + MAX_SOURCE_DEFINES * (2 + MAX_SOURCE_DEFINE_LEN)
+//   1 + MAX_IF_DEPTH + 1 + 1 + MAX_SOURCE_DEFINES * (2 + MAX_SOURCE_DEFINE_LEN)
 #define MAX_SOURCE_DEFINES 24
 #define MAX_SOURCE_DEFINE_LEN 31
 
@@ -268,7 +268,7 @@ typedef struct {
 // Fails to compile if the bounds above could ever overflow the serialization
 // buffer. tree-sitter aborts the parse when serialize() writes past it.
 typedef char al_serialized_state_fits[
-    (1 + MAX_IF_DEPTH + 1 + MAX_SOURCE_DEFINES * (2 + MAX_SOURCE_DEFINE_LEN))
+    (1 + MAX_IF_DEPTH + 1 + 1 + MAX_SOURCE_DEFINES * (2 + MAX_SOURCE_DEFINE_LEN))
             <= TREE_SITTER_SERIALIZATION_BUFFER_SIZE
         ? 1
         : -1];
@@ -276,6 +276,10 @@ typedef char al_serialized_state_fits[
 typedef struct {
   uint8_t if_depth;
   IfFrame if_stack[MAX_IF_DEPTH];
+  // #if levels nested past MAX_IF_DEPTH. They are counted, not tracked: their
+  // bodies keep the active state of the deepest tracked level, and their
+  // #elif, #else and #endif do not touch the tracked frames.
+  uint8_t if_overflow;
 
   bool default_unknown_true;
 
@@ -650,9 +654,11 @@ static bool scanner_scan_directive(Scanner *scanner, TSLexer *lexer, const bool 
       frame.this_active = active_outer && cond;
       frame.branch_taken = frame.this_active;
       scanner->if_stack[scanner->if_depth++] = frame;
+    } else if (scanner && scanner->if_overflow < UINT8_MAX) {
+      scanner->if_overflow++;
     }
   } else if (strcmp(kw, "elif") == 0) {
-    if (scanner && scanner->if_depth > 0) {
+    if (scanner && scanner->if_overflow == 0 && scanner->if_depth > 0) {
       IfFrame *frame = &scanner->if_stack[scanner->if_depth - 1];
       if (!frame->parent_active || frame->branch_taken) {
         frame->this_active = false;
@@ -663,7 +669,7 @@ static bool scanner_scan_directive(Scanner *scanner, TSLexer *lexer, const bool 
       }
     }
   } else if (strcmp(kw, "else") == 0) {
-    if (scanner && scanner->if_depth > 0) {
+    if (scanner && scanner->if_overflow == 0 && scanner->if_depth > 0) {
       IfFrame *frame = &scanner->if_stack[scanner->if_depth - 1];
       if (!frame->parent_active || frame->branch_taken) {
         frame->this_active = false;
@@ -673,7 +679,9 @@ static bool scanner_scan_directive(Scanner *scanner, TSLexer *lexer, const bool 
       }
     }
   } else if (strcmp(kw, "endif") == 0) {
-    if (scanner && scanner->if_depth > 0) {
+    if (scanner && scanner->if_overflow > 0) {
+      scanner->if_overflow--;
+    } else if (scanner && scanner->if_depth > 0) {
       scanner->if_depth--;
     }
   } else if (strcmp(kw, "define") == 0 || strcmp(kw, "undef") == 0) {
@@ -744,6 +752,7 @@ unsigned tree_sitter_al_external_scanner_serialize(void *payload, char *buffer) 
     if (scanner->if_stack[i].this_active)   bits |= 0x04;
     buffer[size++] = (char)bits;
   }
+  buffer[size++] = (char)scanner->if_overflow;
 
   // In-source defines must survive GLR forks and incremental re-lexing, so they
   // are part of the serialized state rather than payload-only scratch.
@@ -770,6 +779,7 @@ void tree_sitter_al_external_scanner_deserialize(void *payload, const char *buff
   if (!scanner) return;
 
   scanner->if_depth = 0;
+  scanner->if_overflow = 0;
   scanner->source_defines_len = 0;
   if (!buffer || length == 0) return;
 
@@ -786,6 +796,8 @@ void tree_sitter_al_external_scanner_deserialize(void *payload, const char *buff
   }
 
   unsigned offset = 1u + depth;
+  if (offset >= length) return;
+  scanner->if_overflow = (uint8_t)buffer[offset++];
   if (offset >= length) return;
   uint8_t count = (uint8_t)buffer[offset++];
   for (uint8_t i = 0; i < count && i < MAX_SOURCE_DEFINES; i++) {
