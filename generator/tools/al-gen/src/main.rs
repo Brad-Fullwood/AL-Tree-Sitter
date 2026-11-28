@@ -455,9 +455,15 @@ fn build_external_tokens(keywords: &Keywords) -> Result<Vec<ExternalTokenSpec>> 
     out.push(token_spec("doc_comment_name", "DOC_COMMENT_NAME"));
     out.push(token_spec("doc_comment_attribute", "DOC_COMMENT_ATTRIBUTE"));
     out.push(token_spec("_doc_comment_equals", "DOC_COMMENT_EQUALS"));
-    out.push(token_spec("_doc_comment_quote_open", "DOC_COMMENT_QUOTE_OPEN"));
+    out.push(token_spec(
+        "_doc_comment_quote_open",
+        "DOC_COMMENT_QUOTE_OPEN",
+    ));
     out.push(token_spec("doc_comment_value", "DOC_COMMENT_VALUE"));
-    out.push(token_spec("_doc_comment_quote_close", "DOC_COMMENT_QUOTE_CLOSE"));
+    out.push(token_spec(
+        "_doc_comment_quote_close",
+        "DOC_COMMENT_QUOTE_CLOSE",
+    ));
     out.push(token_spec("_doc_comment_close", "DOC_COMMENT_CLOSE"));
 
     Ok(out)
@@ -805,14 +811,18 @@ fn read_encoding_aware(path: &Path) -> Result<String> {
     let bytes = fs::read(path)?;
     if bytes.len() >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE {
         let utf16: Vec<u16> = bytes[2..]
-            .chunks_exact(2)
-            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| u16::from_le_bytes(*c))
             .collect();
         String::from_utf16(&utf16).context("Failed to decode UTF-16LE")
     } else if bytes.len() >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF {
         let utf16: Vec<u16> = bytes[2..]
-            .chunks_exact(2)
-            .map(|c| u16::from_be_bytes([c[0], c[1]]))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| u16::from_be_bytes(*c))
             .collect();
         String::from_utf16(&utf16).context("Failed to decode UTF-16BE")
     } else {
