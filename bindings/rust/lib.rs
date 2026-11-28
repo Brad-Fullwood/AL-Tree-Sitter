@@ -27,6 +27,10 @@ extern "C" {
 /// case-insensitively, and an in-source `#define` or `#undef` overrides them for
 /// the rest of the file. Symbols that contain a separator (whitespace, `,` or
 /// `;`) or a NUL byte are skipped.
+///
+/// The scanner keeps the first 128 symbols and ignores the rest. An in-source
+/// `#define` or `#undef` of a name over 31 characters, or of a 25th distinct
+/// name in one file, has no effect.
 pub fn with_preprocessor_symbols<S: AsRef<str>, R>(symbols: &[S], parse: impl FnOnce() -> R) -> R {
     struct Clear;
     impl Drop for Clear {
@@ -123,6 +127,30 @@ mod tests {
         assert!(!super::with_preprocessor_symbols(&["CLEAN25"], || {
             has_procedure(&mut parser)
         }));
+    }
+
+    #[test]
+    fn the_128th_project_symbol_is_defined() {
+        let source = "codeunit 50100 C\n{\n#if SYM127\n    procedure NewApi()\n    begin\n    end;\n#endif\n}\n";
+        let mut parser = tree_sitter::Parser::new();
+        parser.set_language(&super::LANGUAGE.into()).unwrap();
+        let parse_with = |symbols: &[String], parser: &mut tree_sitter::Parser| {
+            super::with_preprocessor_symbols(symbols, || {
+                let tree = parser.parse(source, None).unwrap();
+                tree.root_node().to_sexp().contains("procedure_declaration")
+            })
+        };
+
+        let full: Vec<String> = (0..130).map(|i| format!("SYM{i}")).collect();
+        assert!(
+            parse_with(&full, &mut parser),
+            "the 128th symbol ends at its separator"
+        );
+        let first_127: Vec<String> = full[..127].to_vec();
+        assert!(
+            !parse_with(&first_127, &mut parser),
+            "SYM127 is the 128th symbol"
+        );
     }
 
     use tree_sitter::{Node, Parser, Query, QueryCursor, StreamingIterator, Tree};

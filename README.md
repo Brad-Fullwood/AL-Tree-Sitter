@@ -110,6 +110,10 @@ in-source `#define`/`#undef` overrides a project symbol for the rest of the file
 `AL_TS_UNKNOWN_TRUE` controls whether an unknown symbol evaluates to true
 (default: false). The wasm build has no project symbols.
 
+The scanner keeps the first 128 project symbols and ignores the rest. It holds
+24 distinct in-source names of up to 31 characters. A `#define` or `#undef` of a
+longer name, or of a 25th distinct name, has no effect.
+
 ## Rust binding
 
 ```rust

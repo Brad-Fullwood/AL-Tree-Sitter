@@ -358,6 +358,12 @@ static void scanner_load_defines(Scanner *scanner) {
       *p = (char)al_tolower((unsigned char)*p);
       p++;
     }
+    // Ends the symbol here. When the list is full the loop exits before the
+    // next pass clears this separator, so the last symbol would run on into the rest.
+    if (*p) {
+      *p = '\0';
+      p++;
+    }
   }
 #endif
 }
