@@ -283,8 +283,8 @@ typedef struct {
   const char *defines[MAX_DEFINES];
   uint16_t defines_len;
 
-  // #define/#undef seen in the file. These shadow the AL_TS_DEFINES entries so
-  // `#undef` can switch off an externally supplied symbol as well.
+  // #define/#undef seen in the file. These shadow the project symbols so
+  // `#undef` can switch off a symbol the project defines as well.
   SourceDefine source_defines[MAX_SOURCE_DEFINES];
   uint8_t source_defines_len;
 } Scanner;
@@ -311,14 +311,39 @@ static bool parse_bool_env(const char *s, bool default_value) {
   return default_value;
 }
 
-static void scanner_load_defines_from_env(Scanner *scanner) {
+// Preprocessor symbols of the project that owns the file being parsed, set by
+// the host on the parsing thread through tree_sitter_al_set_preprocessor_symbols.
+// tree-sitter creates the scanner at the start of every parse, and create()
+// copies this list, so each parse sees the symbols set when it started.
+#ifndef __wasm__
+#if defined(_MSC_VER)
+#define AL_THREAD_LOCAL __declspec(thread)
+#else
+#define AL_THREAD_LOCAL _Thread_local
+#endif
+static AL_THREAD_LOCAL char *al_thread_symbols = NULL;
+
+// `symbols` is a list separated by whitespace, commas or semicolons. NULL or an
+// empty string clears it. Returns false when the copy could not be allocated,
+// in which case the list is empty.
+bool tree_sitter_al_set_preprocessor_symbols(const char *symbols) {
+  if (al_thread_symbols) {
+    free(al_thread_symbols);
+    al_thread_symbols = NULL;
+  }
+  if (!symbols || !*symbols) return true;
+  al_thread_symbols = ts_strdup(symbols);
+  return al_thread_symbols != NULL;
+}
+#endif
+
+static void scanner_load_defines(Scanner *scanner) {
 #ifdef __wasm__
   return;
 #else
-  const char *env = getenv("AL_TS_DEFINES");
-  if (!env || !*env) return;
+  if (!al_thread_symbols || !*al_thread_symbols) return;
 
-  scanner->defines_buf = ts_strdup(env);
+  scanner->defines_buf = ts_strdup(al_thread_symbols);
   if (!scanner->defines_buf) return;
 
   char *p = scanner->defines_buf;
@@ -331,6 +356,12 @@ static void scanner_load_defines_from_env(Scanner *scanner) {
     scanner->defines[scanner->defines_len++] = p;
     while (*p && *p != ' ' && *p != '\t' && *p != '\n' && *p != '\r' && *p != ',' && *p != ';') {
       *p = (char)al_tolower((unsigned char)*p);
+      p++;
+    }
+    // Ends the symbol here. When the list is full the loop exits before the
+    // next pass clears this separator, so the last symbol would run on into the rest.
+    if (*p) {
+      *p = '\0';
       p++;
     }
   }
@@ -376,7 +407,7 @@ static void scanner_set_source_define(Scanner *scanner, const char *ident, int l
 static bool scanner_is_defined(const Scanner *scanner, const char *ident, int len) {
   if (!scanner || !ident || len <= 0) return false;
 
-  // An in-source #define/#undef wins over the AL_TS_DEFINES environment list.
+  // An in-source #define/#undef wins over the project symbols.
   const SourceDefine *entry = scanner_find_source_define(scanner, ident, len);
   if (entry) return entry->defined;
 
@@ -689,7 +720,7 @@ void *tree_sitter_al_external_scanner_create() {
 #else
   scanner->default_unknown_true = parse_bool_env(getenv("AL_TS_UNKNOWN_TRUE"), false);
 #endif
-  scanner_load_defines_from_env(scanner);
+  scanner_load_defines(scanner);
   return scanner;
 }
 
