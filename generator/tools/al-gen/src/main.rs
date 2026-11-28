@@ -455,9 +455,15 @@ fn build_external_tokens(keywords: &Keywords) -> Result<Vec<ExternalTokenSpec>> 
     out.push(token_spec("doc_comment_name", "DOC_COMMENT_NAME"));
     out.push(token_spec("doc_comment_attribute", "DOC_COMMENT_ATTRIBUTE"));
     out.push(token_spec("_doc_comment_equals", "DOC_COMMENT_EQUALS"));
-    out.push(token_spec("_doc_comment_quote_open", "DOC_COMMENT_QUOTE_OPEN"));
+    out.push(token_spec(
+        "_doc_comment_quote_open",
+        "DOC_COMMENT_QUOTE_OPEN",
+    ));
     out.push(token_spec("doc_comment_value", "DOC_COMMENT_VALUE"));
-    out.push(token_spec("_doc_comment_quote_close", "DOC_COMMENT_QUOTE_CLOSE"));
+    out.push(token_spec(
+        "_doc_comment_quote_close",
+        "DOC_COMMENT_QUOTE_CLOSE",
+    ));
     out.push(token_spec("_doc_comment_close", "DOC_COMMENT_CLOSE"));
 
     Ok(out)
