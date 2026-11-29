@@ -759,3 +759,215 @@ codeunit 50120 "Multi Line Attributes"
           (kw_begin)
           (kw_end))
         (semicolon)))))
+
+================================================================================
+method attributes named by keywords, before Test
+================================================================================
+
+codeunit 50120 T
+{
+    Subtype = Test;
+    TestPermissions = Disabled;
+
+    [TestPermissions(TestPermissions::Restrictive)]
+    [Test]
+    procedure PermissionsThenTest()
+    begin
+    end;
+
+    [TransactionModel(TransactionModel::AutoRollback)]
+    [Test]
+    procedure ModelThenTest()
+    begin
+    end;
+
+    [None]
+    [Test]
+    procedure NoneThenTest()
+    begin
+    end;
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (object_declaration
+    kind: (kw_codeunit)
+    id: (integer)
+    name: (name_or_keyword
+      (name
+        (identifier)))
+    body: (object_body
+      (property_assignment
+        name: (name
+          (identifier))
+        value: (name
+          (identifier))
+        (semicolon))
+      (property_assignment
+        name: (keyword)
+        value: (name
+          (identifier))
+        (semicolon))
+      (procedure_declaration
+        (attribute
+          name: (identifier)
+          (attribute_argument_list
+            (attribute_argument
+              (expression
+                (unary_expression
+                  (postfix_expression
+                    (primary_expression
+                      (type_keyword))
+                    (scope_suffix
+                      member: (name
+                        (identifier)))))))))
+        (attribute
+          name: (identifier))
+        (kw_procedure)
+        name: (name
+          (identifier))
+        parameters: (parameter_list)
+        (begin_end_block
+          (kw_begin)
+          (kw_end))
+        (semicolon))
+      (procedure_declaration
+        (attribute
+          name: (identifier)
+          (attribute_argument_list
+            (attribute_argument
+              (expression
+                (unary_expression
+                  (postfix_expression
+                    (primary_expression
+                      (type_keyword))
+                    (scope_suffix
+                      member: (name
+                        (identifier)))))))))
+        (attribute
+          name: (identifier))
+        (kw_procedure)
+        name: (name
+          (identifier))
+        parameters: (parameter_list)
+        (begin_end_block
+          (kw_begin)
+          (kw_end))
+        (semicolon))
+      (procedure_declaration
+        (attribute
+          name: (identifier))
+        (attribute
+          name: (identifier))
+        (kw_procedure)
+        name: (name
+          (identifier))
+        parameters: (parameter_list)
+        (begin_end_block
+          (kw_begin)
+          (kw_end))
+        (semicolon)))))
+
+================================================================================
+method attributes named by keywords, after Test
+================================================================================
+
+codeunit 50121 T
+{
+    Subtype = Test;
+
+    [Test]
+    [TestPermissions(TestPermissions::Restrictive)]
+    procedure TestThenPermissions()
+    begin
+    end;
+
+    [Test]
+    [TransactionModel(TransactionModel::AutoRollback)]
+    procedure TestThenModel()
+    begin
+    end;
+
+    [Test]
+    [None]
+    procedure TestThenNone()
+    begin
+    end;
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (object_declaration
+    kind: (kw_codeunit)
+    id: (integer)
+    name: (name_or_keyword
+      (name
+        (identifier)))
+    body: (object_body
+      (property_assignment
+        name: (name
+          (identifier))
+        value: (name
+          (identifier))
+        (semicolon))
+      (procedure_declaration
+        (attribute
+          name: (identifier))
+        (attribute
+          name: (identifier)
+          (attribute_argument_list
+            (attribute_argument
+              (expression
+                (unary_expression
+                  (postfix_expression
+                    (primary_expression
+                      (type_keyword))
+                    (scope_suffix
+                      member: (name
+                        (identifier)))))))))
+        (kw_procedure)
+        name: (name
+          (identifier))
+        parameters: (parameter_list)
+        (begin_end_block
+          (kw_begin)
+          (kw_end))
+        (semicolon))
+      (procedure_declaration
+        (attribute
+          name: (identifier))
+        (attribute
+          name: (identifier)
+          (attribute_argument_list
+            (attribute_argument
+              (expression
+                (unary_expression
+                  (postfix_expression
+                    (primary_expression
+                      (type_keyword))
+                    (scope_suffix
+                      member: (name
+                        (identifier)))))))))
+        (kw_procedure)
+        name: (name
+          (identifier))
+        parameters: (parameter_list)
+        (begin_end_block
+          (kw_begin)
+          (kw_end))
+        (semicolon))
+      (procedure_declaration
+        (attribute
+          name: (identifier))
+        (attribute
+          name: (identifier))
+        (kw_procedure)
+        name: (name
+          (identifier))
+        parameters: (parameter_list)
+        (begin_end_block
+          (kw_begin)
+          (kw_end))
+        (semicolon)))))

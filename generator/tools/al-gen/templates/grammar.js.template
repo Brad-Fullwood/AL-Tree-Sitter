@@ -737,9 +737,13 @@ module.exports = grammar({
 
   parenthesized_expression: $ => prec(0, seq('(', $.expression, ')')),
 
+  // A method attribute can be named by a keyword (`TestPermissions`,
+  // `TransactionModel`, `None`). After the `[` that starts an object member
+  // the scanner returns the keyword, because a bracketed block is valid there
+  // too, so the keyword is accepted here as the attribute name.
   attribute: $ => prec(3, seq(
     '[',
-    field('name', $.identifier),
+    field('name', choice($.identifier, alias($.control_keyword, $.identifier))),
     optional($.attribute_argument_list),
     ']',
   )),
