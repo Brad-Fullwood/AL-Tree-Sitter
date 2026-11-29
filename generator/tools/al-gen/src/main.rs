@@ -4,7 +4,7 @@
 use anyhow::{Context, Result, anyhow};
 use regex::Regex;
 use serde::Deserialize;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -148,7 +148,9 @@ fn main() -> Result<()> {
 
     println!("Generating highlight queries");
     let highlights_path = queries_dir.join("highlights.scm");
-    generate_highlights(&keywords, path_str(&highlights_path)?)?;
+    let grammar_js = fs::read_to_string(tree_sitter_root.join("grammar.js"))?;
+    let rule_tokens = kw_tokens_used_by_rules(&grammar_js);
+    generate_highlights(&keywords, &rule_tokens, path_str(&highlights_path)?)?;
     println!("Generated {}", highlights_path.display());
 
     println!("Generating Zed themes");
@@ -1367,7 +1369,31 @@ const PROPERTY_KEYWORD_CAPTURE: &str = "@keyword";
 /// to `type.builtin`.
 const BUILTIN_TYPE_CAPTURE: &str = "@type.builtin.al";
 
-fn generate_highlights(keywords: &Keywords, out_path: &str) -> Result<()> {
+/// The names of the `kw_` tokens that a rule of `grammar_js` uses. Every
+/// keyword of the TextMate grammar gets an external token, but a token that no
+/// rule uses never appears in a tree, so a highlight pattern for it never
+/// matches. The `externals` list is left out of the search.
+fn kw_tokens_used_by_rules(grammar_js: &str) -> HashSet<String> {
+    let rules = grammar_js
+        .find("\n  extras:")
+        .map_or(grammar_js, |start| &grammar_js[start..]);
+    rules
+        .split("$.kw_")
+        .skip(1)
+        .map(|rest| {
+            rest.chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                .collect::<String>()
+        })
+        .filter(|name| !name.is_empty())
+        .collect()
+}
+
+fn generate_highlights(
+    keywords: &Keywords,
+    rule_tokens: &HashSet<String>,
+    out_path: &str,
+) -> Result<()> {
     let template_dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tools/al-gen/templates");
     let template = fs::read_to_string(format!("{}/highlights.scm.template", template_dir))?;
 
@@ -1375,8 +1401,6 @@ fn generate_highlights(keywords: &Keywords, out_path: &str) -> Result<()> {
 
     // TextMate groups control flow, declarations, and modifiers together;
     // tree-sitter captures distinguish them for themes.
-    use std::collections::HashSet;
-
     let control_flow: HashSet<&str> = [
         "if",
         "then",
@@ -1422,21 +1446,21 @@ fn generate_highlights(keywords: &Keywords, out_path: &str) -> Result<()> {
     .collect();
 
     for kw in &keywords.control {
-        if control_flow.contains(kw.as_str()) {
+        if control_flow.contains(kw.as_str()) && rule_tokens.contains(kw) {
             specific_tokens.push_str(&format!("(kw_{}) @keyword.control\n", kw));
         }
     }
 
     specific_tokens.push('\n');
     for kw in &keywords.control {
-        if function_def.contains(kw.as_str()) {
+        if function_def.contains(kw.as_str()) && rule_tokens.contains(kw) {
             specific_tokens.push_str(&format!("(kw_{}) @keyword.function\n", kw));
         }
     }
 
     specific_tokens.push('\n');
     for kw in &keywords.control {
-        if modifiers.contains(kw.as_str()) {
+        if modifiers.contains(kw.as_str()) && rule_tokens.contains(kw) {
             specific_tokens.push_str(&format!("(kw_{}) @keyword.modifier\n", kw));
         }
     }
@@ -1449,6 +1473,7 @@ fn generate_highlights(keywords: &Keywords, out_path: &str) -> Result<()> {
             && !function_def.contains(kw.as_str())
             && !modifiers.contains(kw.as_str())
             && !types_set.contains(kw)
+            && rule_tokens.contains(kw)
         {
             specific_tokens.push_str(&format!("(kw_{}) @keyword\n", kw));
         }
@@ -1478,7 +1503,7 @@ fn generate_highlights(keywords: &Keywords, out_path: &str) -> Result<()> {
 
     // Query matches are last-wins, so type captures follow keyword captures.
     specific_tokens.push_str("\n; Type keywords (override control keyword captures)\n");
-    for kw in &keywords.types {
+    for kw in keywords.types.iter().filter(|kw| rule_tokens.contains(*kw)) {
         specific_tokens.push_str(&format!("(kw_{}) {}\n", kw, BUILTIN_TYPE_CAPTURE));
     }
 
@@ -3472,6 +3497,37 @@ mod tests {
                 ),
             }
         }
+    }
+
+    /// A `(kw_<name>)` pattern for a token that no grammar rule uses never
+    /// matches, because no tree holds that token.
+    #[test]
+    fn committed_highlights_name_only_kw_tokens_a_rule_uses() {
+        let grammar_js = include_str!("../../../../grammar.js");
+        let query = include_str!("../../../../queries/highlights.scm");
+        let used = kw_tokens_used_by_rules(grammar_js);
+        let unused: Vec<&str> = query
+            .split("(kw_")
+            .skip(1)
+            .map(|rest| rest.split(')').next().unwrap_or(rest))
+            .filter(|name| !used.contains(*name))
+            .collect();
+        assert!(
+            unused.is_empty(),
+            "queries/highlights.scm names kw tokens no rule of grammar.js uses: {unused:?}"
+        );
+    }
+
+    #[test]
+    fn kw_tokens_used_by_rules_skips_the_externals_list() {
+        let grammar_js = "module.exports = grammar({\n  externals: $ => [\n    $.kw_begin,\n    \
+            $.kw_program,\n  ],\n\n  extras: $ => [],\n  block: $ => seq($.kw_begin, $.kw_end),\n});\n";
+        let used = kw_tokens_used_by_rules(grammar_js);
+        assert_eq!(
+            used,
+            HashSet::from(["begin".to_string(), "end".to_string()]),
+            "kw_program occurs only in externals"
+        );
     }
 
     #[test]
