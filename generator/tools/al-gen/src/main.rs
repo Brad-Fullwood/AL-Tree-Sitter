@@ -3749,9 +3749,9 @@ mod tests {
 
     #[test]
     fn newest_al_extension_ranks_every_search_folder() {
-        let cursor = PathBuf::from("/home/u/.cursor/extensions/ms-dynamics-smb.al-17.0.2273547");
-        let vscode = PathBuf::from("/home/u/.vscode/extensions/ms-dynamics-smb.al-18.0.2819426");
-        let other = PathBuf::from("/home/u/.vscode/extensions/other.extension-99.0.0");
+        let cursor = PathBuf::from("/u/.cursor/extensions/ms-dynamics-smb.al-17.0.2273547");
+        let vscode = PathBuf::from("/u/.vscode/extensions/ms-dynamics-smb.al-18.0.2819426");
+        let other = PathBuf::from("/u/.vscode/extensions/other.extension-99.0.0");
         assert_eq!(
             newest_al_extension([cursor.clone(), vscode.clone(), other.clone()]),
             Some(vscode.clone())

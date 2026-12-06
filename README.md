@@ -123,7 +123,9 @@ later `#if` sees them. The project's symbols (`preprocessorSymbols` in
 `tree_sitter_al_bc::with_preprocessor_symbols(&symbols, || parser.parse(..))`.
 From C, call `tree_sitter_al_set_preprocessor_symbols("A,B")` on the parsing
 thread before `ts_parser_parse` and `tree_sitter_al_set_preprocessor_symbols(NULL)`
-after it. The list is separated by whitespace, commas or semicolons. An
+after it. The repository ships no C header, so declare
+`bool tree_sitter_al_set_preprocessor_symbols(const char *symbols);` and
+`const TSLanguage *tree_sitter_al(void);` yourself. The list is separated by whitespace, commas or semicolons. An
 in-source `#define`/`#undef` overrides a project symbol for the rest of the file.
 `AL_TS_UNKNOWN_TRUE` controls whether a symbol that is not a project symbol and
 not named by an earlier `#define` or `#undef` evaluates to true (default:
