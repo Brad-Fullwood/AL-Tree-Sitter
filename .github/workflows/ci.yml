@@ -35,7 +35,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y shellcheck
-          shellcheck tests/*.sh
+          shellcheck tests/*.sh tools/*.sh
 
       - name: Check formatting
         run: |
@@ -50,7 +50,9 @@ jobs:
       - name: Test grammar and generator
         run: |
           cargo test --all-targets
+          cargo test --doc
           cargo test --manifest-path generator/Cargo.toml --all-targets
+          tests/test_highlight_tools.sh
 
       - name: Run grammar corpus tests
         run: tree-sitter test

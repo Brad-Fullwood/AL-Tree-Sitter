@@ -55,10 +55,21 @@ QUERIES_DIR = GRAMMAR_ROOT / "queries"
 HIGHLIGHTS_SCM = QUERIES_DIR / "highlights.scm"
 
 
+def byte_col_to_char_col(line: str, byte_col: int) -> int:
+    """Convert a UTF-8 byte column from tree-sitter to a Python character index."""
+    if byte_col <= 0:
+        return 0
+    raw = line.encode("utf-8")
+    if byte_col >= len(raw):
+        return len(line)
+    return len(raw[:byte_col].decode("utf-8", errors="ignore"))
+
+
 def run_tree_sitter_query(file_path: str) -> str:
     """Run tree-sitter query and return captures."""
+    resolved = str(Path(file_path).resolve())
     result = subprocess.run(
-        ["tree-sitter", "query", str(HIGHLIGHTS_SCM), file_path, "--captures"],
+        ["tree-sitter", "query", str(HIGHLIGHTS_SCM.resolve()), resolved, "--captures"],
         capture_output=True,
         text=True,
         cwd=GRAMMAR_ROOT
@@ -86,21 +97,41 @@ def parse_captures(query_output: str) -> List[Dict]:
     return captures
 
 
-def colorize_line(line: str, line_num: int, captures: List[Dict]) -> str:
-    """Apply colors to a single line based on captures."""
-    line_captures = [
-        c for c in captures
-        if c["start_row"] == line_num and c["end_row"] == line_num
-    ]
+def lookup_color(capture: str) -> str:
+    """Resolve a capture name to an ANSI color, falling back by dotted prefix."""
+    name = capture
+    while name:
+        if name in COLORS:
+            return COLORS[name]
+        if "." not in name:
+            break
+        name = name.rsplit(".", 1)[0]
+    return COLORS.get("default", "")
 
-    if not line_captures:
+
+def colorize_line(line: str, line_num: int, captures: List[Dict]) -> str:
+    """Apply colors to a single line based on captures, splitting multiline spans at row ends."""
+    line_spans = []
+    for c in captures:
+        if c["start_row"] > line_num or c["end_row"] < line_num:
+            continue
+        start_char = byte_col_to_char_col(line, c["start_col"]) if c["start_row"] == line_num else 0
+        end_char = byte_col_to_char_col(line, c["end_col"]) if c["end_row"] == line_num else len(line)
+        if start_char < end_char:
+            line_spans.append({
+                "capture": c["capture"],
+                "start_col": start_char,
+                "end_col": end_char,
+            })
+
+    if not line_spans:
         return line
 
-    line_captures.sort(key=lambda c: c["start_col"], reverse=True)
+    line_spans.sort(key=lambda c: (c["start_col"], c["end_col"]), reverse=True)
 
     seen_positions = set()
     unique_captures = []
-    for cap in reversed(line_captures):
+    for cap in reversed(line_spans):
         pos_key = (cap["start_col"], cap["end_col"])
         if pos_key not in seen_positions:
             seen_positions.add(pos_key)
@@ -109,7 +140,7 @@ def colorize_line(line: str, line_num: int, captures: List[Dict]) -> str:
 
     result = line
     for cap in unique_captures:
-        color = COLORS.get(cap["capture"], COLORS.get("default", ""))
+        color = lookup_color(cap["capture"])
         start = cap["start_col"]
         end = cap["end_col"]
 
@@ -145,13 +176,13 @@ def main():
         print("Usage: python colorize-al.py <al_file>")
         sys.exit(1)
 
-    file_path = sys.argv[1]
+    file_path = str(Path(sys.argv[1]).resolve())
 
     if not os.path.exists(file_path):
-        print(f"Error: File not found: {file_path}")
+        print(f"Error: File not found: {sys.argv[1]}")
         sys.exit(1)
 
-    with open(file_path, 'r') as f:
+    with open(file_path, 'r', encoding='utf-8') as f:
         lines = f.readlines()
 
     try:
