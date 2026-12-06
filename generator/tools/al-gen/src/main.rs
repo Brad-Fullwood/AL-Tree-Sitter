@@ -32,6 +32,11 @@ struct Options {
     /// Grammar root that `--sources-only` reads and writes instead of this
     /// checkout, so a check can regenerate into a copy.
     root: Option<PathBuf>,
+    /// Folder that receives `languages/al` and `themes`, given with
+    /// `--zed-root`. Without it they go to the parent project.
+    zed_root: Option<PathBuf>,
+    /// `--no-zed-assets`: the full run regenerates only the grammar.
+    no_zed_assets: bool,
 }
 
 #[derive(Debug, PartialEq)]
@@ -75,6 +80,11 @@ fn parse_options_from(arguments: impl IntoIterator<Item = String>) -> Result<Opt
                 let root = arguments.next().context("--root needs a directory")?;
                 options.root = Some(PathBuf::from(root));
             }
+            "--zed-root" => {
+                let root = arguments.next().context("--zed-root needs a directory")?;
+                options.zed_root = Some(PathBuf::from(root));
+            }
+            "--no-zed-assets" => options.no_zed_assets = true,
             _ => anyhow::bail!("Unknown argument: {argument}"),
         }
     }
@@ -92,7 +102,47 @@ fn parse_options_from(arguments: impl IntoIterator<Item = String>) -> Result<Opt
     if options.root.is_some() && !options.sources_only {
         anyhow::bail!("--root is only valid with --sources-only");
     }
+    if options.zed_root.is_some() && options.no_zed_assets {
+        anyhow::bail!("--zed-root and --no-zed-assets are mutually exclusive");
+    }
+    let writes_zed_assets =
+        !(options.repo_tests_only || options.structural_queries_only || options.sources_only);
+    if (options.zed_root.is_some() || options.no_zed_assets) && !writes_zed_assets {
+        anyhow::bail!("--zed-root and --no-zed-assets apply only to runs that write Zed files");
+    }
+    if options.no_zed_assets && (options.zed_language_only || options.themes_only) {
+        anyhow::bail!("--no-zed-assets leaves nothing to do for this mode");
+    }
     Ok(options)
+}
+
+/// True when `dir` is the AL Zed extension that holds this grammar: its
+/// `extension.toml` has a `[grammars.al]` table and it has `languages/al`.
+fn is_zed_extension_root(dir: &Path) -> bool {
+    let declares_grammar = fs::read_to_string(dir.join("extension.toml"))
+        .is_ok_and(|text| text.lines().any(|line| line.trim() == "[grammars.al]"));
+    declares_grammar && dir.join("languages/al").is_dir()
+}
+
+/// The folder that receives the Zed language files and themes: the one given
+/// with `--zed-root`, or the parent project when it is the AL Zed extension.
+/// Called before the first write, so a standalone checkout writes nothing.
+fn zed_asset_root(explicit: Option<&Path>, parent: &Path) -> Result<PathBuf> {
+    if let Some(dir) = explicit {
+        if !dir.is_dir() {
+            anyhow::bail!("--zed-root is not a directory: {}", dir.display());
+        }
+        return Ok(dir.to_path_buf());
+    }
+    if is_zed_extension_root(parent) {
+        return Ok(parent.to_path_buf());
+    }
+    anyhow::bail!(
+        "{} is not the AL Zed extension: it has no extension.toml with a [grammars.al] \
+         table and a languages/al folder. Pass --zed-root <dir> to write the Zed language \
+         files and themes into <dir>, or --no-zed-assets to regenerate the grammar alone.",
+        parent.display()
+    )
 }
 
 fn main() -> Result<()> {
@@ -121,8 +171,18 @@ fn main() -> Result<()> {
         return Ok(());
     }
 
+    let zed_root = if options.no_zed_assets || options.structural_queries_only {
+        None
+    } else {
+        Some(zed_asset_root(
+            options.zed_root.as_deref(),
+            &extension_root,
+        )?)
+    };
+
     if options.zed_language_only {
-        zed_language::generate(&extension_root, &tree_sitter_root.join("queries"))?;
+        let zed_root = zed_root.context("the Zed folder was resolved above")?;
+        zed_language::generate(&zed_root, &tree_sitter_root.join("queries"))?;
         return Ok(());
     }
 
@@ -143,7 +203,8 @@ fn main() -> Result<()> {
     if options.themes_only {
         let extension_path = find_al_extension()?;
         println!("Extension: {}", extension_path.display());
-        generate_themes(&extension_path, &extension_root.join("themes"))?;
+        let zed_root = zed_root.context("the Zed folder was resolved above")?;
+        generate_themes(&extension_path, &zed_root.join("themes"))?;
         return Ok(());
     }
 
@@ -189,8 +250,10 @@ fn main() -> Result<()> {
     generate_highlights(&keywords, &rule_tokens, path_str(&highlights_path)?)?;
     println!("Generated {}", highlights_path.display());
 
-    println!("Generating Zed themes");
-    generate_themes(&extension_path, &extension_root.join("themes"))?;
+    if let Some(zed_root) = &zed_root {
+        println!("Generating Zed themes");
+        generate_themes(&extension_path, &zed_root.join("themes"))?;
+    }
 
     println!("Generating language data");
     let data_dir = tree_sitter_root.join("data");
@@ -205,8 +268,10 @@ fn main() -> Result<()> {
     let node_types_path = tree_sitter_root.join("src/node-types.json");
     generate_structural_queries(path_str(&node_types_path)?, path_str(&queries_dir)?)?;
 
-    println!("Generating Zed language files");
-    zed_language::generate(&extension_root, &tree_sitter_root.join("queries"))?;
+    if let Some(zed_root) = &zed_root {
+        println!("Generating Zed language files");
+        zed_language::generate(zed_root, &tree_sitter_root.join("queries"))?;
+    }
 
     println!("Building the parser library");
     let lib_path = run_tree_sitter_build(tree_sitter_root_str)?;
@@ -704,29 +769,42 @@ fn find_al_extension() -> Result<PathBuf> {
         PathBuf::from(&home).join(".vscode/extensions"),
     ];
 
-    for search_path in search_paths {
+    let mut candidates = Vec::new();
+    for search_path in &search_paths {
         if !search_path.exists() {
             continue;
         }
-
-        {
-            let entries = fs::read_dir(&search_path)
-                .with_context(|| format!("Failed to read {}", search_path.display()))?;
-            let mut al_extensions: Vec<_> = entries
-                .collect::<std::io::Result<Vec<_>>>()?
-                .into_iter()
-                .map(|e| e.path())
-                .filter_map(|path| al_extension_version_key(&path).map(|version| (version, path)))
-                .collect();
-
-            al_extensions.sort_by(|a, b| a.0.cmp(&b.0));
-            if let Some((_, latest)) = al_extensions.last() {
-                return Ok(latest.to_path_buf());
-            }
+        let entries = fs::read_dir(search_path)
+            .with_context(|| format!("Failed to read {}", search_path.display()))?;
+        for entry in entries {
+            candidates.push(entry?.path());
         }
     }
 
-    anyhow::bail!("AL extension not found")
+    let selected = newest_al_extension(candidates).context(
+        "AL extension not found under ~/.cursor/extensions or ~/.vscode/extensions; \
+         set AL_EXTENSION_PATH",
+    )?;
+    println!(
+        "Selected the newest AL extension of {}: {}",
+        search_paths
+            .iter()
+            .map(|path| path.display().to_string())
+            .collect::<Vec<_>>()
+            .join(" and "),
+        selected.display()
+    );
+    Ok(selected)
+}
+
+/// The AL extension with the highest version among `candidates`, from every
+/// search folder together.
+fn newest_al_extension(candidates: impl IntoIterator<Item = PathBuf>) -> Option<PathBuf> {
+    candidates
+        .into_iter()
+        .filter_map(|path| al_extension_version_key(&path).map(|version| (version, path)))
+        .max_by(|a, b| a.0.cmp(&b.0))
+        .map(|(_, path)| path)
 }
 
 fn configured_extension_path(path: PathBuf) -> Result<PathBuf> {
@@ -3641,6 +3719,111 @@ mod tests {
 
         let fixed = summary("/corpus/Repo/src/Listed.al", true);
         assert!(check_failures_with_all_symbols(&repo, dir, &[fixed, ok]).is_err());
+    }
+
+    /// A new empty folder under the system temp folder.
+    fn temp_folder(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("al-gen-{}-{name}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn files_under(dir: &Path) -> Vec<String> {
+        let mut files: Vec<String> = walkdir::WalkDir::new(dir)
+            .into_iter()
+            .filter_map(|entry| entry.ok())
+            .filter(|entry| entry.file_type().is_file())
+            .map(|entry| {
+                entry
+                    .path()
+                    .strip_prefix(dir)
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        files.sort();
+        files
+    }
+
+    #[test]
+    fn newest_al_extension_ranks_every_search_folder() {
+        let cursor = PathBuf::from("/home/u/.cursor/extensions/ms-dynamics-smb.al-17.0.2273547");
+        let vscode = PathBuf::from("/home/u/.vscode/extensions/ms-dynamics-smb.al-18.0.2819426");
+        let other = PathBuf::from("/home/u/.vscode/extensions/other.extension-99.0.0");
+        assert_eq!(
+            newest_al_extension([cursor.clone(), vscode.clone(), other.clone()]),
+            Some(vscode.clone())
+        );
+        assert_eq!(
+            newest_al_extension([vscode.clone(), other, cursor]),
+            Some(vscode)
+        );
+        assert_eq!(newest_al_extension(Vec::new()), None);
+    }
+
+    /// A standalone checkout whose parent folder has a `languages/al` of its
+    /// own is not the Zed extension, and nothing is written there.
+    #[test]
+    fn zed_assets_need_the_extension_or_an_explicit_folder() {
+        let parent = temp_folder("unrelated-parent");
+        fs::create_dir_all(parent.join("languages/al")).unwrap();
+        fs::write(parent.join("languages/al/keep.txt"), "theirs").unwrap();
+
+        let error = zed_asset_root(None, &parent).unwrap_err().to_string();
+        assert!(error.contains("--zed-root"), "{error}");
+        assert!(error.contains("--no-zed-assets"), "{error}");
+        assert_eq!(files_under(&parent), ["languages/al/keep.txt"]);
+        assert_eq!(
+            fs::read_to_string(parent.join("languages/al/keep.txt")).unwrap(),
+            "theirs"
+        );
+
+        fs::write(
+            parent.join("extension.toml"),
+            "[grammars.al]\nrev = \"x\"\n",
+        )
+        .unwrap();
+        assert_eq!(zed_asset_root(None, &parent).unwrap(), parent);
+
+        let explicit = temp_folder("explicit-zed-root");
+        assert_eq!(
+            zed_asset_root(Some(&explicit), Path::new("/nonexistent")).unwrap(),
+            explicit
+        );
+        assert!(zed_asset_root(Some(&parent.join("missing")), &parent).is_err());
+
+        fs::remove_dir_all(&parent).unwrap();
+        fs::remove_dir_all(&explicit).unwrap();
+    }
+
+    /// The language folder is checked for files the generator does not own
+    /// before anything is copied into it.
+    #[test]
+    fn zed_language_generation_writes_nothing_into_a_folder_it_does_not_own() {
+        let parent = temp_folder("foreign-language-dir");
+        fs::create_dir_all(parent.join("languages/al")).unwrap();
+        fs::write(parent.join("languages/al/keep.txt"), "theirs").unwrap();
+        let queries = Path::new(env!("CARGO_MANIFEST_DIR")).join("../queries");
+
+        assert!(zed_language::generate(&parent, &queries).is_err());
+        assert_eq!(files_under(&parent), ["languages/al/keep.txt"]);
+        fs::remove_dir_all(&parent).unwrap();
+    }
+
+    #[test]
+    fn zed_options_are_checked() {
+        assert!(parse_options_from(arguments(&["--zed-root", "/x", "--no-zed-assets"])).is_err());
+        assert!(parse_options_from(arguments(&["--sources-only", "--no-zed-assets"])).is_err());
+        assert!(
+            parse_options_from(arguments(&["--zed-language-only", "--no-zed-assets"])).is_err()
+        );
+        let options = parse_options_from(arguments(&["--no-zed-assets"])).unwrap();
+        assert!(options.no_zed_assets);
+        let options =
+            parse_options_from(arguments(&["--zed-language-only", "--zed-root", "/x"])).unwrap();
+        assert_eq!(options.zed_root, Some(PathBuf::from("/x")));
     }
 
     fn arguments(list: &[&str]) -> Vec<String> {

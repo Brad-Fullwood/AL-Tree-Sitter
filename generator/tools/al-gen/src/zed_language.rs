@@ -46,6 +46,11 @@ const TEMPLATE_FILES: &[&str] = &[
 
 pub fn generate(extension_root: &Path, grammar_queries_dir: &Path) -> Result<()> {
     let language_dir = extension_root.join("languages/al");
+    // Refuse a folder that holds files this generator does not own before
+    // anything is written to it.
+    if language_dir.is_dir() {
+        ensure_no_unknown_language_files(&language_dir)?;
+    }
     fs::create_dir_all(&language_dir)
         .with_context(|| format!("failed to create {}", language_dir.display()))?;
 

@@ -48,37 +48,37 @@ if (dllPath == null)
         Path.Combine(home, ".vscode", "extensions"),
     };
 
-    foreach (var root in searchRoots)
+    // Rank the extensions of every search root together, so a newer one in
+    // ~/.vscode wins over an older one in ~/.cursor.
+    var alDirs = searchRoots
+        .Where(Directory.Exists)
+        .SelectMany(root => Directory.GetDirectories(root, "ms-dynamics-smb.al-*"))
+        .Select(directory => (Directory: directory, Version: ExtensionVersion(directory)))
+        .Where(candidate => candidate.Version != null)
+        .OrderByDescending(candidate => candidate.Version)
+        .Select(candidate => candidate.Directory)
+        .ToList();
+    foreach (var dir in alDirs)
     {
-        if (!Directory.Exists(root)) continue;
-        var alDirs = Directory.GetDirectories(root, "ms-dynamics-smb.al-*")
-            .Select(directory => (Directory: directory, Version: ExtensionVersion(directory)))
-            .Where(candidate => candidate.Version != null)
-            .OrderByDescending(candidate => candidate.Version)
-            .Select(candidate => candidate.Directory)
-            .ToList();
-        foreach (var dir in alDirs)
+        var platform = Environment.OSVersion.Platform switch
         {
-            var platform = Environment.OSVersion.Platform switch
-            {
-                PlatformID.Unix => "linux",
-                PlatformID.Win32NT => "win32",
-                _ => throw new PlatformNotSupportedException()
-            };
-            if (OperatingSystem.IsMacOS()) platform = "darwin";
+            PlatformID.Unix => "linux",
+            PlatformID.Win32NT => "win32",
+            _ => throw new PlatformNotSupportedException()
+        };
+        if (OperatingSystem.IsMacOS()) platform = "darwin";
 
-            var candidates = new[]
-            {
-                Path.Combine(dir, "bin", platform, "Microsoft.Dynamics.Nav.CodeAnalysis.dll"),
-                Path.Combine(dir, "bin", "Microsoft.Dynamics.Nav.CodeAnalysis.dll"),
-            };
-            foreach (var c in candidates)
-            {
-                if (File.Exists(c)) { dllPath = c; break; }
-            }
-            if (dllPath != null) break;
+        var candidates = new[]
+        {
+            Path.Combine(dir, "bin", platform, "Microsoft.Dynamics.Nav.CodeAnalysis.dll"),
+            Path.Combine(dir, "bin", "Microsoft.Dynamics.Nav.CodeAnalysis.dll"),
+        };
+        dllPath = candidates.FirstOrDefault(File.Exists);
+        if (dllPath != null)
+        {
+            Console.Error.WriteLine($"Selected the newest AL extension: {dir}");
+            break;
         }
-        if (dllPath != null) break;
     }
 }
 

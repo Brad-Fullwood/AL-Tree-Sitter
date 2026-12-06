@@ -55,16 +55,23 @@ rewrite.
 
 ## Regenerating the grammar
 
-The generator reads `syntaxes/alsyntax.tmlanguage` from the newest installed
-`ms-dynamics-smb.al-*` extension under either `~/.cursor/extensions` or
-`~/.vscode/extensions`. Set `AL_EXTENSION_PATH` to the unpacked root of a pinned
+The generator reads `syntaxes/alsyntax.tmlanguage` from the
+`ms-dynamics-smb.al-*` extension with the highest version among
+`~/.cursor/extensions` and `~/.vscode/extensions` together, and prints the one
+it selected. Set `AL_EXTENSION_PATH` to the unpacked root of a pinned
 extension to use that one instead, as the parent repository's
 `--full-regenerate` check does. It updates:
 
 - `grammar.js` and the generated files under `src/`
 - queries under `queries/`
 - language metadata under `data/`
-- the AL language package files consumed by the parent Zed extension
+- the AL language package files and themes consumed by the parent Zed extension
+
+The Zed files go to the folder above this checkout only when that folder is the
+AL Zed extension: an `extension.toml` with a `[grammars.al]` table and a
+`languages/al` folder. Otherwise the generator stops before writing anything.
+Pass `--zed-root <dir>` to write the Zed files into another folder, or
+`--no-zed-assets` to regenerate the grammar alone.
 
 Edit the sources under `generator/tools/al-gen/templates/` rather than generated
 grammar, scanner, or query files. Run the generator and commit the corresponding
