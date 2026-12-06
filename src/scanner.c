@@ -234,9 +234,12 @@ typedef enum {
   DOC_COMMENT_NAME,
   DOC_COMMENT_ATTRIBUTE,
   DOC_COMMENT_EQUALS,
-  DOC_COMMENT_QUOTE_OPEN,
-  DOC_COMMENT_VALUE,
-  DOC_COMMENT_QUOTE_CLOSE,
+  DOC_COMMENT_QUOTE_OPEN_DOUBLE,
+  DOC_COMMENT_VALUE_DOUBLE,
+  DOC_COMMENT_QUOTE_CLOSE_DOUBLE,
+  DOC_COMMENT_QUOTE_OPEN_SINGLE,
+  DOC_COMMENT_VALUE_SINGLE,
+  DOC_COMMENT_QUOTE_CLOSE_SINGLE,
   DOC_COMMENT_CLOSE,
 
 } TokenType;
@@ -658,7 +661,10 @@ static bool scanner_scan_directive(Scanner *scanner, TSLexer *lexer, const bool 
   int expr_len = 0;
   while (!al_at_line_end(lexer)) {
     if (expr_len < (int)sizeof(expr) - 1) {
-      expr[expr_len++] = (char)al_tolower((unsigned char)lexer->lookahead);
+      // A character outside ASCII becomes a byte that no identifier holds, so
+      // it cannot alias an ASCII letter by truncation.
+      int32_t c = lexer->lookahead;
+      expr[expr_len++] = c < 0x80 ? (char)al_tolower(c) : (char)0x01;
     }
     lexer->advance(lexer, false);
   }
@@ -880,8 +886,10 @@ static int32_t al_peek_significant(TSLexer *lexer) {
   return lexer->lookahead;
 }
 
+// The same characters as the `identifier` rule of grammar.js:
+// [A-Za-z_\u0080-\uFFFF] to start, digits as well after that.
 static bool al_is_word_start(int32_t c) {
-  return c == '_' || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c >= 0x80;
+  return c == '_' || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= 0x80 && c <= 0xFFFF);
 }
 
 static bool al_is_word_char(int32_t c) {
@@ -996,15 +1004,19 @@ static bool scanner_scan_doc_comment(TSLexer *lexer, const bool *valid_symbols, 
   if (!valid_symbols[DOC_COMMENT_END] || valid_symbols[KW_BEGIN]) return false;
   *inside = true;
 
-  if (valid_symbols[DOC_COMMENT_VALUE] && lexer->lookahead != '"' && lexer->lookahead != '\'' &&
-      lexer->lookahead != '\n' && lexer->lookahead != '\r' && !lexer->eof(lexer)) {
-    while (lexer->lookahead != '"' && lexer->lookahead != '\'' && lexer->lookahead != '\n' &&
-           lexer->lookahead != '\r' && !lexer->eof(lexer)) {
-      lexer->advance(lexer, false);
+  // A value runs to the quote that opened it, which the parser state names,
+  // or to the line end. The other quote is part of the value.
+  if (valid_symbols[DOC_COMMENT_VALUE_DOUBLE] || valid_symbols[DOC_COMMENT_VALUE_SINGLE]) {
+    bool is_double = valid_symbols[DOC_COMMENT_VALUE_DOUBLE];
+    int32_t quote = is_double ? '"' : '\'';
+    if (lexer->lookahead != quote && !al_at_line_end(lexer)) {
+      while (lexer->lookahead != quote && !al_at_line_end(lexer)) {
+        lexer->advance(lexer, false);
+      }
+      lexer->mark_end(lexer);
+      lexer->result_symbol = is_double ? DOC_COMMENT_VALUE_DOUBLE : DOC_COMMENT_VALUE_SINGLE;
+      return true;
     }
-    lexer->mark_end(lexer);
-    lexer->result_symbol = DOC_COMMENT_VALUE;
-    return true;
   }
 
   // Outside a tag, spaces belong to the text that follows them, as in
@@ -1030,12 +1042,22 @@ static bool scanner_scan_doc_comment(TSLexer *lexer, const bool *valid_symbols, 
     lexer->result_symbol = DOC_COMMENT_END;
     return true;
   }
-  if ((c == '"' || c == '\'') &&
-      (valid_symbols[DOC_COMMENT_QUOTE_CLOSE] || valid_symbols[DOC_COMMENT_QUOTE_OPEN])) {
+  if (c == '"' &&
+      (valid_symbols[DOC_COMMENT_QUOTE_CLOSE_DOUBLE] || valid_symbols[DOC_COMMENT_QUOTE_OPEN_DOUBLE])) {
     lexer->advance(lexer, false);
     lexer->mark_end(lexer);
-    lexer->result_symbol =
-        valid_symbols[DOC_COMMENT_QUOTE_CLOSE] ? DOC_COMMENT_QUOTE_CLOSE : DOC_COMMENT_QUOTE_OPEN;
+    lexer->result_symbol = valid_symbols[DOC_COMMENT_QUOTE_CLOSE_DOUBLE]
+                               ? DOC_COMMENT_QUOTE_CLOSE_DOUBLE
+                               : DOC_COMMENT_QUOTE_OPEN_DOUBLE;
+    return true;
+  }
+  if (c == '\'' &&
+      (valid_symbols[DOC_COMMENT_QUOTE_CLOSE_SINGLE] || valid_symbols[DOC_COMMENT_QUOTE_OPEN_SINGLE])) {
+    lexer->advance(lexer, false);
+    lexer->mark_end(lexer);
+    lexer->result_symbol = valid_symbols[DOC_COMMENT_QUOTE_CLOSE_SINGLE]
+                               ? DOC_COMMENT_QUOTE_CLOSE_SINGLE
+                               : DOC_COMMENT_QUOTE_OPEN_SINGLE;
     return true;
   }
   if (c == '=' && valid_symbols[DOC_COMMENT_EQUALS]) {
@@ -1125,6 +1147,9 @@ static bool scan_word(TSLexer *lexer, char *out, int out_cap) {
     break;
   }
   out[len] = '\0';
+  // `Textänderung` or a name longer than `out` is one identifier, which the
+  // grammar's own lexer reads. A keyword ends only where the identifier does.
+  if (al_is_word_char(lexer->lookahead)) return false;
   lexer->mark_end(lexer);
   return true;
 }
@@ -1334,9 +1359,12 @@ bool tree_sitter_al_external_scanner_scan(void *payload, TSLexer *lexer, const b
       !valid_symbols[DOC_COMMENT_NAME] &&
       !valid_symbols[DOC_COMMENT_ATTRIBUTE] &&
       !valid_symbols[DOC_COMMENT_EQUALS] &&
-      !valid_symbols[DOC_COMMENT_QUOTE_OPEN] &&
-      !valid_symbols[DOC_COMMENT_VALUE] &&
-      !valid_symbols[DOC_COMMENT_QUOTE_CLOSE] &&
+      !valid_symbols[DOC_COMMENT_QUOTE_OPEN_DOUBLE] &&
+      !valid_symbols[DOC_COMMENT_VALUE_DOUBLE] &&
+      !valid_symbols[DOC_COMMENT_QUOTE_CLOSE_DOUBLE] &&
+      !valid_symbols[DOC_COMMENT_QUOTE_OPEN_SINGLE] &&
+      !valid_symbols[DOC_COMMENT_VALUE_SINGLE] &&
+      !valid_symbols[DOC_COMMENT_QUOTE_CLOSE_SINGLE] &&
       !valid_symbols[DOC_COMMENT_CLOSE]) {
     return false;
   }

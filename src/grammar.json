@@ -5015,43 +5015,101 @@
                     "type": "CHOICE",
                     "members": [
                       {
-                        "type": "SEQ",
+                        "type": "CHOICE",
                         "members": [
                           {
-                            "type": "ALIAS",
-                            "content": {
-                              "type": "SYMBOL",
-                              "name": "_doc_comment_quote_open"
-                            },
-                            "named": true,
-                            "value": "doc_comment_quote"
-                          },
-                          {
-                            "type": "CHOICE",
-                            "members": [
-                              {
-                                "type": "SYMBOL",
-                                "name": "doc_comment_value"
-                              },
-                              {
-                                "type": "BLANK"
-                              }
-                            ]
-                          },
-                          {
-                            "type": "CHOICE",
+                            "type": "SEQ",
                             "members": [
                               {
                                 "type": "ALIAS",
                                 "content": {
                                   "type": "SYMBOL",
-                                  "name": "_doc_comment_quote_close"
+                                  "name": "_doc_comment_quote_open_double"
                                 },
                                 "named": true,
                                 "value": "doc_comment_quote"
                               },
                               {
-                                "type": "BLANK"
+                                "type": "CHOICE",
+                                "members": [
+                                  {
+                                    "type": "ALIAS",
+                                    "content": {
+                                      "type": "SYMBOL",
+                                      "name": "_doc_comment_value_double"
+                                    },
+                                    "named": true,
+                                    "value": "doc_comment_value"
+                                  },
+                                  {
+                                    "type": "BLANK"
+                                  }
+                                ]
+                              },
+                              {
+                                "type": "CHOICE",
+                                "members": [
+                                  {
+                                    "type": "ALIAS",
+                                    "content": {
+                                      "type": "SYMBOL",
+                                      "name": "_doc_comment_quote_close_double"
+                                    },
+                                    "named": true,
+                                    "value": "doc_comment_quote"
+                                  },
+                                  {
+                                    "type": "BLANK"
+                                  }
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "type": "SEQ",
+                            "members": [
+                              {
+                                "type": "ALIAS",
+                                "content": {
+                                  "type": "SYMBOL",
+                                  "name": "_doc_comment_quote_open_single"
+                                },
+                                "named": true,
+                                "value": "doc_comment_quote"
+                              },
+                              {
+                                "type": "CHOICE",
+                                "members": [
+                                  {
+                                    "type": "ALIAS",
+                                    "content": {
+                                      "type": "SYMBOL",
+                                      "name": "_doc_comment_value_single"
+                                    },
+                                    "named": true,
+                                    "value": "doc_comment_value"
+                                  },
+                                  {
+                                    "type": "BLANK"
+                                  }
+                                ]
+                              },
+                              {
+                                "type": "CHOICE",
+                                "members": [
+                                  {
+                                    "type": "ALIAS",
+                                    "content": {
+                                      "type": "SYMBOL",
+                                      "name": "_doc_comment_quote_close_single"
+                                    },
+                                    "named": true,
+                                    "value": "doc_comment_quote"
+                                  },
+                                  {
+                                    "type": "BLANK"
+                                  }
+                                ]
                               }
                             ]
                           }
@@ -6001,15 +6059,27 @@
     },
     {
       "type": "SYMBOL",
-      "name": "_doc_comment_quote_open"
+      "name": "_doc_comment_quote_open_double"
     },
     {
       "type": "SYMBOL",
-      "name": "doc_comment_value"
+      "name": "_doc_comment_value_double"
     },
     {
       "type": "SYMBOL",
-      "name": "_doc_comment_quote_close"
+      "name": "_doc_comment_quote_close_double"
+    },
+    {
+      "type": "SYMBOL",
+      "name": "_doc_comment_quote_open_single"
+    },
+    {
+      "type": "SYMBOL",
+      "name": "_doc_comment_value_single"
+    },
+    {
+      "type": "SYMBOL",
+      "name": "_doc_comment_quote_close_single"
     },
     {
       "type": "SYMBOL",

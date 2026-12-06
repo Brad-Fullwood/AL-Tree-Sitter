@@ -1284,6 +1284,26 @@ codeunit 50100 "Procedure Boundary"
         }
     }
 
+    /// A documentation attribute value ends at the quote that opened it.
+    #[test]
+    fn doc_comment_values_close_at_their_own_quote() {
+        let source = "/// <see cref=\"O'Brien\"/>\n/// <see cref='say \"x\"'/>\n/// <see cref=\"open\ncodeunit 50100 T\n{\n}\n";
+        let tree = parse(source);
+        let mut values = Vec::new();
+        let mut stack = vec![tree.root_node()];
+        while let Some(node) = stack.pop() {
+            if node.kind() == "doc_comment_value" {
+                values.push(&source[node.byte_range()]);
+            }
+            let mut cursor = node.walk();
+            stack.extend(node.children(&mut cursor));
+        }
+        values.sort_unstable();
+        assert_eq!(values, ["O'Brien", "open", "say \"x\""]);
+        let object = find_kind(tree.root_node(), "object_declaration").expect("object");
+        assert_eq!(object.parent().unwrap().kind(), "source_file");
+    }
+
     /// A directive line ends at LF, CRLF, a lone CR or the end of the input,
     /// and the directive token does not include the line end.
     #[test]
@@ -1381,6 +1401,40 @@ codeunit 50100 "Procedure Boundary"
             let ends = captured_texts(super::FOLDS_QUERY, "fold.region.end", &source);
             assert_eq!(starts, ["#region Helpers"], "{newline:?}");
             assert_eq!(ends, ["#endregion"], "{newline:?}");
+        }
+    }
+
+    /// A name that starts with a keyword and goes on with a letter outside
+    /// ASCII is one identifier, as the grammar's `identifier` rule reads it.
+    /// `×` is not a letter but is in that rule's range, so it joins the name.
+    #[test]
+    fn keyword_prefixed_names_with_non_ascii_letters_are_identifiers() {
+        let names = ["Textänderung", "beginé", "endÆ", "ifø", "case×"];
+        let mut source = String::from("codeunit 50100 T\n{\n    procedure P()\n    var\n");
+        for name in names {
+            source.push_str(&format!("        {name}: Integer;\n"));
+        }
+        source.push_str("    begin\n");
+        for name in names {
+            source.push_str(&format!("        {name} := 1;\n"));
+        }
+        source.push_str("    end;\n}\n");
+        let tree = parse(&source);
+        let mut identifiers = Vec::new();
+        let mut stack = vec![tree.root_node()];
+        while let Some(node) = stack.pop() {
+            if node.kind() == "identifier" {
+                identifiers.push(&source[node.byte_range()]);
+            }
+            let mut cursor = node.walk();
+            stack.extend(node.children(&mut cursor));
+        }
+        for name in names {
+            assert_eq!(
+                identifiers.iter().filter(|text| **text == name).count(),
+                2,
+                "{name} in {identifiers:?}"
+            );
         }
     }
 }
