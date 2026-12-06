@@ -2150,6 +2150,11 @@ struct RepoConfig {
     enabled: bool,
     #[serde(default)]
     description: Option<String>,
+    /// Files, relative to the repository root, that fail to parse when every
+    /// preprocessor symbol is defined. The second parse of the corpus must
+    /// fail on exactly these files.
+    #[serde(default)]
+    failures_with_all_symbols: Vec<String>,
 }
 
 fn run_repo_tests(parser_lib: &Path, scope_name: &str, root: &str) -> Result<()> {
@@ -2214,6 +2219,18 @@ fn run_repo_tests(parser_lib: &Path, scope_name: &str, root: &str) -> Result<()>
         total_ok += ok;
         total_failed += failed;
 
+        // Code under `#if SYMBOL` is inactive in the first parse. This parse
+        // makes every symbol that the file does not `#undef` true, so that
+        // code is parsed as well.
+        let with_symbols = parse_paths_with_tree_sitter_env(
+            parser_lib,
+            scope_name,
+            &paths_file_abs,
+            root,
+            &[("AL_TS_UNKNOWN_TRUE", "1")],
+        )?;
+        check_failures_with_all_symbols(&repo, &repo_dir_abs, &with_symbols)?;
+
         let pct = (ok as f64) * 100.0 / (files.len() as f64);
         println!("   Total files:  {}", files.len());
         println!("   Parsed OK:    {} ({:.2}%)", ok, pct);
@@ -2242,6 +2259,39 @@ fn run_repo_tests(parser_lib: &Path, scope_name: &str, root: &str) -> Result<()>
         );
     }
 
+    Ok(())
+}
+
+fn check_failures_with_all_symbols(
+    repo: &RepoConfig,
+    repo_dir: &Path,
+    summaries: &[FileParseSummary],
+) -> Result<()> {
+    let failed: BTreeSet<String> = summaries
+        .iter()
+        .filter(|s| !s.successful)
+        .map(|s| {
+            Path::new(&s.file)
+                .strip_prefix(repo_dir)
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_else(|_| s.file.clone())
+        })
+        .collect();
+    let expected: BTreeSet<String> = repo.failures_with_all_symbols.iter().cloned().collect();
+    println!(
+        "   With every preprocessor symbol defined: {} of {} files fail to parse",
+        failed.len(),
+        summaries.len()
+    );
+    let new: Vec<_> = failed.difference(&expected).collect();
+    let gone: Vec<_> = expected.difference(&failed).collect();
+    if !new.is_empty() || !gone.is_empty() {
+        anyhow::bail!(
+            "{}: with every preprocessor symbol defined, these files fail and are not listed \
+             in failures_with_all_symbols: {new:?}; these listed files now parse: {gone:?}",
+            repo.name
+        );
+    }
     Ok(())
 }
 
@@ -2533,8 +2583,21 @@ fn parse_paths_with_tree_sitter_detailed(
     paths_file: &Path,
     root: &str,
 ) -> Result<Vec<FileParseSummary>> {
+    parse_paths_with_tree_sitter_env(parser_lib, scope_name, paths_file, root, &[])
+}
+
+/// Parses the listed files with `env` set for the tree-sitter process, which
+/// loads the scanner in that process.
+fn parse_paths_with_tree_sitter_env(
+    parser_lib: &Path,
+    scope_name: &str,
+    paths_file: &Path,
+    root: &str,
+    env: &[(&str, &str)],
+) -> Result<Vec<FileParseSummary>> {
     let output = Command::new("tree-sitter")
         .current_dir(root)
+        .envs(env.iter().copied())
         .arg("parse")
         .arg("--quiet")
         .arg("--json-summary")
@@ -3542,6 +3605,36 @@ fn dim_color(hex: &str, factor: f64) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn summary(file: &str, successful: bool) -> FileParseSummary {
+        FileParseSummary {
+            file: file.to_string(),
+            successful,
+        }
+    }
+
+    #[test]
+    fn failures_with_all_symbols_must_match_the_list_exactly() {
+        let repo = RepoConfig {
+            name: "Repo".into(),
+            url: String::new(),
+            revision: String::new(),
+            expected_files: 3,
+            enabled: true,
+            description: None,
+            failures_with_all_symbols: vec!["src/Listed.al".into()],
+        };
+        let dir = Path::new("/corpus/Repo");
+        let listed = summary("/corpus/Repo/src/Listed.al", false);
+        let ok = summary("/corpus/Repo/src/Ok.al", true);
+        assert!(check_failures_with_all_symbols(&repo, dir, &[listed.clone(), ok.clone()]).is_ok());
+
+        let new = summary("/corpus/Repo/src/New.al", false);
+        assert!(check_failures_with_all_symbols(&repo, dir, &[listed, ok.clone(), new]).is_err());
+
+        let fixed = summary("/corpus/Repo/src/Listed.al", true);
+        assert!(check_failures_with_all_symbols(&repo, dir, &[fixed, ok]).is_err());
+    }
 
     fn arguments(list: &[&str]) -> Vec<String> {
         list.iter().map(|a| a.to_string()).collect()

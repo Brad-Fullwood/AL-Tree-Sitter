@@ -249,7 +249,7 @@ typedef enum {
 
 // In-source #define/#undef overrides. Bounded so the serialized scanner state
 // always fits TREE_SITTER_SERIALIZATION_BUFFER_SIZE:
-//   1 + MAX_IF_DEPTH + 1 + 1 + MAX_SOURCE_DEFINES * (2 + MAX_SOURCE_DEFINE_LEN)
+//   1 + MAX_IF_DEPTH + 4 + 1 + MAX_SOURCE_DEFINES * (2 + MAX_SOURCE_DEFINE_LEN)
 #define MAX_SOURCE_DEFINES 24
 #define MAX_SOURCE_DEFINE_LEN 31
 
@@ -268,7 +268,7 @@ typedef struct {
 // Fails to compile if the bounds above could ever overflow the serialization
 // buffer. tree-sitter aborts the parse when serialize() writes past it.
 typedef char al_serialized_state_fits[
-    (1 + MAX_IF_DEPTH + 1 + 1 + MAX_SOURCE_DEFINES * (2 + MAX_SOURCE_DEFINE_LEN))
+    (1 + MAX_IF_DEPTH + 4 + 1 + MAX_SOURCE_DEFINES * (2 + MAX_SOURCE_DEFINE_LEN))
             <= TREE_SITTER_SERIALIZATION_BUFFER_SIZE
         ? 1
         : -1];
@@ -278,8 +278,9 @@ typedef struct {
   IfFrame if_stack[MAX_IF_DEPTH];
   // #if levels nested past MAX_IF_DEPTH. They are counted, not tracked: their
   // bodies keep the active state of the deepest tracked level, and their
-  // #elif, #else and #endif do not touch the tracked frames.
-  uint8_t if_overflow;
+  // #elif, #else and #endif do not touch the tracked frames. A source holds
+  // fewer than 2^32 bytes, so 32 bits count every level it can open.
+  uint32_t if_overflow;
 
   bool default_unknown_true;
 
@@ -408,19 +409,31 @@ static void scanner_set_source_define(Scanner *scanner, const char *ident, int l
   entry->defined = defined;
 }
 
-static bool scanner_is_defined(const Scanner *scanner, const char *ident, int len) {
-  if (!scanner || !ident || len <= 0) return false;
+typedef enum {
+  SYMBOL_ABSENT,
+  SYMBOL_DEFINED,
+  SYMBOL_UNDEFINED,
+} SymbolState;
+
+// `#undef X` gives SYMBOL_UNDEFINED, which is false whatever the setting for
+// unknown symbols. Only SYMBOL_ABSENT takes that setting.
+static SymbolState scanner_symbol_state(const Scanner *scanner, const char *ident, int len) {
+  if (!scanner || !ident || len <= 0) return SYMBOL_ABSENT;
 
   // An in-source #define/#undef wins over the project symbols.
   const SourceDefine *entry = scanner_find_source_define(scanner, ident, len);
-  if (entry) return entry->defined;
+  if (entry) return entry->defined ? SYMBOL_DEFINED : SYMBOL_UNDEFINED;
 
   for (uint16_t i = 0; i < scanner->defines_len; i++) {
     const char *d = scanner->defines[i];
     if (!d) continue;
-    if ((int)al_strlen(d) == len && strncmp(d, ident, (size_t)len) == 0) return true;
+    if ((int)al_strlen(d) == len && strncmp(d, ident, (size_t)len) == 0) return SYMBOL_DEFINED;
   }
-  return false;
+  return SYMBOL_ABSENT;
+}
+
+static bool scanner_is_defined(const Scanner *scanner, const char *ident, int len) {
+  return scanner_symbol_state(scanner, ident, len) == SYMBOL_DEFINED;
 }
 
 static void expr_skip_ws(const char **p) {
@@ -519,11 +532,12 @@ static bool expr_parse_primary(Scanner *scanner, const char **p, bool *out_value
       *out_value = false;
       return true;
     }
-    if (scanner_is_defined(scanner, id, id_len)) {
-      *out_value = true;
-      return true;
+    SymbolState state = scanner_symbol_state(scanner, id, id_len);
+    if (state == SYMBOL_ABSENT) {
+      *out_value = scanner ? scanner->default_unknown_true : true;
+    } else {
+      *out_value = state == SYMBOL_DEFINED;
     }
-    *out_value = scanner ? scanner->default_unknown_true : true;
     return true;
   }
 
@@ -654,7 +668,7 @@ static bool scanner_scan_directive(Scanner *scanner, TSLexer *lexer, const bool 
       frame.this_active = active_outer && cond;
       frame.branch_taken = frame.this_active;
       scanner->if_stack[scanner->if_depth++] = frame;
-    } else if (scanner && scanner->if_overflow < UINT8_MAX) {
+    } else if (scanner && scanner->if_overflow < UINT32_MAX) {
       scanner->if_overflow++;
     }
   } else if (strcmp(kw, "elif") == 0) {
@@ -752,7 +766,9 @@ unsigned tree_sitter_al_external_scanner_serialize(void *payload, char *buffer) 
     if (scanner->if_stack[i].this_active)   bits |= 0x04;
     buffer[size++] = (char)bits;
   }
-  buffer[size++] = (char)scanner->if_overflow;
+  for (unsigned shift = 0; shift < 32; shift += 8) {
+    buffer[size++] = (char)((scanner->if_overflow >> shift) & 0xFF);
+  }
 
   // In-source defines must survive GLR forks and incremental re-lexing, so they
   // are part of the serialized state rather than payload-only scratch.
@@ -796,8 +812,12 @@ void tree_sitter_al_external_scanner_deserialize(void *payload, const char *buff
   }
 
   unsigned offset = 1u + depth;
-  if (offset >= length) return;
-  scanner->if_overflow = (uint8_t)buffer[offset++];
+  if (offset + 4u > length) return;
+  uint32_t overflow = 0;
+  for (unsigned shift = 0; shift < 32; shift += 8) {
+    overflow |= (uint32_t)(uint8_t)buffer[offset++] << shift;
+  }
+  scanner->if_overflow = overflow;
   if (offset >= length) return;
   uint8_t count = (uint8_t)buffer[offset++];
   for (uint8_t i = 0; i < count && i < MAX_SOURCE_DEFINES; i++) {

@@ -4,6 +4,14 @@ url = "https://github.com/microsoft/BCApps"
 revision = "acaac80c3040d87a36ab1504944d03a94f17f3d5"
 expected_files = 35855
 enabled = true
+# The second parse defines every preprocessor symbol. These files close a
+# field's braces outside a `#if not CLEANSCHEMAxx` branch that opens them, so
+# they only compile with that symbol undefined.
+failures_with_all_symbols = [
+    "src/Apps/IN/INFADepreciation/app/src/table/FixedAssetShift.Table.al",
+    "src/Apps/W1/SalesOrderAgent/app/src/Setup/SOASetup.Table.al",
+    "src/Layers/FR/BaseApp/Bank/BankAccount/BankAccount.Table.al",
+]
 description = "Microsoft Business Central System Application"
 
 [[repo]]
@@ -12,4 +20,9 @@ url = "https://github.com/microsoft/ALAppExtensions"
 revision = "1842876af47bc8e52ac483c2f84097773da34b00"
 expected_files = 10534
 enabled = true
+# See the BCApps entry.
+failures_with_all_symbols = [
+    "Apps/IN/INFADepreciation/app/src/table/FixedAssetShift.Table.al",
+    "Apps/W1/SalesOrderAgent/app/src/Setup/SOASetup.Table.al",
+]
 description = "Microsoft Business Central Application Extensions"

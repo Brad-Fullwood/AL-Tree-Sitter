@@ -106,6 +106,9 @@ pub mod data {
 mod corpus_queries;
 
 #[cfg(test)]
+mod symbol_cases;
+
+#[cfg(test)]
 mod tests {
     #[test]
     fn preprocessor_symbols_apply_to_the_parse_inside_the_call() {
@@ -1170,5 +1173,114 @@ codeunit 50100 "Procedure Boundary"
             2,
             "expected two patterns matching {pattern}"
         );
+    }
+
+    /// Texts of the `statement` nodes, sorted. Inactive branches have none.
+    fn statement_texts(tree: &Tree, source: &str) -> Vec<String> {
+        let mut calls = Vec::new();
+        let mut stack = vec![tree.root_node()];
+        while let Some(node) = stack.pop() {
+            if node.kind() == "statement" {
+                calls.push(node.utf8_text(source.as_bytes()).unwrap().to_string());
+                continue;
+            }
+            let mut cursor = node.walk();
+            stack.extend(node.children(&mut cursor));
+        }
+        calls.sort();
+        calls
+    }
+
+    /// `#if` nesting at `depth`: 63 active levels, an inactive 64th, then
+    /// `depth - 64` levels inside it. Only `Shown63()` and `Shown()` are code.
+    fn nested_if_source(depth: usize) -> String {
+        let mut source =
+            String::from("#define ACTIVE\ncodeunit 50100 T\n{\n    procedure P()\n    begin\n");
+        source.push_str(&"#if ACTIVE\n".repeat(63));
+        source.push_str("#if MISSING\n");
+        source.push_str(&"#if ACTIVE\n".repeat(depth - 64));
+        source.push_str("        Deep();\n");
+        source.push_str(&"#endif\n".repeat(depth - 64));
+        source.push_str("        Hidden();\n#endif\n        Shown63();\n");
+        source.push_str(&"#endif\n".repeat(63));
+        source.push_str("        Shown();\n    end;\n}\n");
+        source
+    }
+
+    /// Levels past the 64 tracked frames are counted in a type that holds any
+    /// depth a source can reach, so each closing directive pops a tracked
+    /// frame only when no untracked level is open.
+    #[test]
+    fn if_nesting_at_any_depth_closes_back_to_the_tracked_frames() {
+        for depth in [64, 65, 66, 319, 320, 321, 1000] {
+            let source = nested_if_source(depth);
+            let tree = parse(&source);
+            assert_eq!(
+                statement_texts(&tree, &source),
+                ["Shown()", "Shown63()"],
+                "depth {depth}"
+            );
+        }
+    }
+
+    /// An edit re-lexes from the scanner state saved in the tree, so the
+    /// untracked count must survive serialisation.
+    #[test]
+    fn if_nesting_past_the_tracked_frames_survives_an_edit_inside_the_nest() {
+        let source = nested_if_source(1000);
+        let mut parser = Parser::new();
+        parser.set_language(&super::LANGUAGE.into()).unwrap();
+        let mut tree = parser.parse(&source, None).unwrap();
+
+        for (old, new) in [("Deep();", "Deeper();"), ("Hidden();", "Hiddenx();")] {
+            let start = source.find(old).unwrap();
+            let edited = source.replacen(old, new, 1);
+            let position = |offset: usize| {
+                let row = source[..offset].matches('\n').count();
+                let column = offset - source[..offset].rfind('\n').map_or(0, |i| i + 1);
+                tree_sitter::Point { row, column }
+            };
+            let mut old_tree = tree.clone();
+            old_tree.edit(&tree_sitter::InputEdit {
+                start_byte: start,
+                old_end_byte: start + old.len(),
+                new_end_byte: start + new.len(),
+                start_position: position(start),
+                old_end_position: position(start + old.len()),
+                new_end_position: tree_sitter::Point {
+                    row: position(start).row,
+                    column: position(start).column + new.len(),
+                },
+            });
+            let reparsed = parser.parse(&edited, Some(&old_tree)).unwrap();
+            assert!(!reparsed.root_node().has_error(), "edit {old} -> {new}");
+            assert_eq!(
+                statement_texts(&reparsed, &edited),
+                ["Shown()", "Shown63()"],
+                "edit {old} -> {new}"
+            );
+            tree = parser.parse(&source, None).unwrap();
+        }
+    }
+
+    /// The `#if`, `#if not` and `#elif` forms after `#define X`, after
+    /// `#undef X` and with no directive, with unknown symbols false. The cases
+    /// with unknown symbols true are in `tests/unknown_symbol_fallback.rs`,
+    /// which runs in its own process because the scanner reads that setting
+    /// from the environment.
+    #[test]
+    fn preprocessor_symbol_states_with_unknown_symbols_false() {
+        for (directive, condition, active) in super::symbol_cases::SYMBOL_STATE_CASES {
+            let source = super::symbol_cases::symbol_state_source(directive, condition);
+            let tree = parse(&source);
+            let active = active
+                .unwrap_or_else(|| super::symbol_cases::unknown_case_is_active(condition, false));
+            let expected = if active { "Yes()" } else { "No()" };
+            assert_eq!(
+                statement_texts(&tree, &source),
+                [expected],
+                "{directive:?} then {condition:?}"
+            );
+        }
     }
 }

@@ -118,12 +118,17 @@ From C, call `tree_sitter_al_set_preprocessor_symbols("A,B")` on the parsing
 thread before `ts_parser_parse` and `tree_sitter_al_set_preprocessor_symbols(NULL)`
 after it. The list is separated by whitespace, commas or semicolons. An
 in-source `#define`/`#undef` overrides a project symbol for the rest of the file.
-`AL_TS_UNKNOWN_TRUE` controls whether an unknown symbol evaluates to true
-(default: false). The wasm build has no project symbols.
+`AL_TS_UNKNOWN_TRUE` controls whether a symbol that is not a project symbol and
+not named by an earlier `#define` or `#undef` evaluates to true (default:
+false). A symbol switched off with `#undef` is false with either setting. The
+wasm build has no project symbols.
 
 The scanner keeps the first 128 project symbols and ignores the rest. It holds
 24 distinct in-source names of up to 31 characters. A `#define` or `#undef` of a
-longer name, or of a 25th distinct name, has no effect.
+longer name, or of a 25th distinct name, has no effect. The first 64 levels of
+`#if` nesting keep their own branch state. Deeper levels are counted and take
+the state of the 64th level, so their `#elif`, `#else` and `#endif` close them
+without touching the outer levels.
 
 ## Rust binding
 
