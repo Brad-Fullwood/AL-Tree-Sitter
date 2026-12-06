@@ -15,7 +15,7 @@
     "description": "AL grammar for tree-sitter"
   },
   "bindings": {
-    "c": true,
+    "c": false,
     "node": false,
     "rust": true
   }

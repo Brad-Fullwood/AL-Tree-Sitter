@@ -21,12 +21,15 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install Rust stable
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable branch, 2026-09-03
         with:
           components: rustfmt, clippy
 
       - name: Install pinned tree-sitter CLI
         run: cargo install tree-sitter-cli --version "$(cat .tree-sitter-cli-version)" --locked
+
+      - name: Check generated sources against their inputs
+        run: tests/check_generated.sh
 
       - name: ShellCheck repository scripts
         run: |

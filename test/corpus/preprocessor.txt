@@ -316,3 +316,169 @@ codeunit 50100 T
           (kw_end))
         (semicolon))
       (directive))))
+
+================================================================================
+elif takes the first true branch after a false if
+================================================================================
+
+codeunit 50100 T
+{
+    procedure P()
+    begin
+#if false
+        IfBranch();
+#elif true
+        ElifBranch();
+#else
+        ElseBranch();
+#endif
+    end;
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (object_declaration
+    (kw_codeunit)
+    (integer)
+    (name_or_keyword
+      (name
+        (identifier)))
+    (object_body
+      (procedure_declaration
+        (kw_procedure)
+        (name
+          (identifier))
+        (parameter_list)
+        (begin_end_block
+          (kw_begin)
+          (directive)
+          (inactive_code)
+          (directive)
+          (statement_list
+            (statement
+              (expression_statement
+                (expression
+                  (unary_expression
+                    (postfix_expression
+                      (primary_expression
+                        (name
+                          (identifier)))
+                      (call_suffix
+                        (argument_list)))))))
+            (semicolon))
+          (directive)
+          (inactive_code)
+          (directive)
+          (kw_end))
+        (semicolon)))))
+
+================================================================================
+elif after a taken if stays inactive
+================================================================================
+
+codeunit 50100 T
+{
+    procedure P()
+    begin
+#if true
+        IfBranch();
+#elif true
+        ElifBranch();
+#endif
+    end;
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (object_declaration
+    (kw_codeunit)
+    (integer)
+    (name_or_keyword
+      (name
+        (identifier)))
+    (object_body
+      (procedure_declaration
+        (kw_procedure)
+        (name
+          (identifier))
+        (parameter_list)
+        (begin_end_block
+          (kw_begin)
+          (directive)
+          (statement_list
+            (statement
+              (expression_statement
+                (expression
+                  (unary_expression
+                    (postfix_expression
+                      (primary_expression
+                        (name
+                          (identifier)))
+                      (call_suffix
+                        (argument_list)))))))
+            (semicolon))
+          (directive)
+          (inactive_code)
+          (directive)
+          (kw_end))
+        (semicolon)))))
+
+================================================================================
+elif inside an inactive parent stays inactive
+================================================================================
+
+codeunit 50100 T
+{
+    procedure P()
+    begin
+#if false
+#if false
+        Inner();
+#elif true
+        InnerElif();
+#endif
+#endif
+        After();
+    end;
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (object_declaration
+    (kw_codeunit)
+    (integer)
+    (name_or_keyword
+      (name
+        (identifier)))
+    (object_body
+      (procedure_declaration
+        (kw_procedure)
+        (name
+          (identifier))
+        (parameter_list)
+        (begin_end_block
+          (kw_begin)
+          (directive)
+          (directive)
+          (inactive_code)
+          (directive)
+          (inactive_code)
+          (directive)
+          (directive)
+          (statement_list
+            (statement
+              (expression_statement
+                (expression
+                  (unary_expression
+                    (postfix_expression
+                      (primary_expression
+                        (name
+                          (identifier)))
+                      (call_suffix
+                        (argument_list)))))))
+            (semicolon))
+          (kw_end))
+        (semicolon)))))

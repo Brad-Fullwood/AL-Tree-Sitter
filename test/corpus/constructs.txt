@@ -1,0 +1,1239 @@
+================================================================================
+construct: protected var section
+================================================================================
+
+codeunit 50100 "Sales Price Helper"
+{
+    protected var
+        SalesSetup: Record "Sales & Receivables Setup";
+        CachedValue: Decimal;
+
+    procedure ResetCache()
+    begin
+        CachedValue := 0;
+    end;
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (object_declaration
+    (kw_codeunit)
+    (integer)
+    (name_or_keyword
+      (name
+        (quoted_identifier)))
+    (object_body
+      (object_var_section
+        (member_modifier
+          (kw_protected))
+        (kw_var)
+        (object_variable_declaration
+          (regular_variable_declaration
+            (name_or_keyword
+              (name
+                (identifier)))
+            (operator)
+            (type_reference
+              (kw_record)
+              (name_or_keyword
+                (name
+                  (quoted_identifier))))
+            (semicolon)))
+        (object_variable_declaration
+          (regular_variable_declaration
+            (name_or_keyword
+              (name
+                (identifier)))
+            (operator)
+            (type_reference
+              (kw_decimal))
+            (semicolon))))
+      (procedure_declaration
+        (kw_procedure)
+        (name
+          (identifier))
+        (parameter_list)
+        (begin_end_block
+          (kw_begin)
+          (statement_list
+            (statement
+              (expression_statement
+                (expression
+                  (unary_expression
+                    (postfix_expression
+                      (primary_expression
+                        (name
+                          (identifier)))))
+                  (binary_operator
+                    (operator))
+                  (unary_expression
+                    (postfix_expression
+                      (primary_expression
+                        (integer)))))))
+            (semicolon))
+          (kw_end))
+        (semicolon)))))
+
+================================================================================
+construct: ternary expression
+================================================================================
+
+codeunit 50101 "Max Value Helper"
+{
+    procedure Larger(A: Integer; B: Integer): Integer
+    var
+        Result: Integer;
+    begin
+        Result := A > B ? A : B;
+        exit(Result);
+    end;
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (object_declaration
+    (kw_codeunit)
+    (integer)
+    (name_or_keyword
+      (name
+        (quoted_identifier)))
+    (object_body
+      (procedure_declaration
+        (kw_procedure)
+        (name
+          (identifier))
+        (parameter_list
+          (parameter
+            (name_or_keyword
+              (name
+                (identifier)))
+            (operator)
+            (type_reference
+              (kw_integer)))
+          (semicolon)
+          (parameter
+            (name_or_keyword
+              (name
+                (identifier)))
+            (operator)
+            (type_reference
+              (kw_integer))))
+        (operator)
+        (type_reference
+          (kw_integer))
+        (var_section
+          (kw_var)
+          (variable_declaration
+            (regular_variable_declaration
+              (name_or_keyword
+                (name
+                  (identifier)))
+              (operator)
+              (type_reference
+                (kw_integer))
+              (semicolon))))
+        (begin_end_block
+          (kw_begin)
+          (statement_list
+            (statement
+              (expression_statement
+                (expression
+                  (unary_expression
+                    (postfix_expression
+                      (primary_expression
+                        (name
+                          (identifier)))))
+                  (binary_operator
+                    (operator))
+                  (unary_expression
+                    (postfix_expression
+                      (primary_expression
+                        (name
+                          (identifier)))))
+                  (binary_operator
+                    (operator))
+                  (unary_expression
+                    (postfix_expression
+                      (primary_expression
+                        (name
+                          (identifier)))))
+                  (binary_operator
+                    (operator))
+                  (unary_expression
+                    (postfix_expression
+                      (primary_expression
+                        (name
+                          (identifier)))))
+                  (binary_operator
+                    (operator))
+                  (unary_expression
+                    (postfix_expression
+                      (primary_expression
+                        (name
+                          (identifier))))))))
+            (semicolon)
+            (statement
+              (exit_statement
+                (kw_exit)
+                (argument_list
+                  (expression_list
+                    (expression
+                      (unary_expression
+                        (postfix_expression
+                          (primary_expression
+                            (name
+                              (identifier))))))))))
+            (semicolon))
+          (kw_end))
+        (semicolon)))))
+
+================================================================================
+construct: CalcFormula property
+================================================================================
+
+table 50102 "Customer Balance Buffer"
+{
+    DataClassification = CustomerContent;
+
+    fields
+    {
+        field(1; "No."; Code[20])
+        {
+            Caption = 'No.';
+        }
+        field(2; Balance; Decimal)
+        {
+            Caption = 'Balance';
+            FieldClass = FlowField;
+            CalcFormula = sum("Cust. Ledger Entry".Amount where("Customer No." = field("No.")));
+        }
+    }
+
+    keys
+    {
+        key(PK; "No.")
+        {
+            Clustered = true;
+        }
+    }
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (object_declaration
+    (kw_table)
+    (integer)
+    (name_or_keyword
+      (name
+        (quoted_identifier)))
+    (object_body
+      (property_assignment
+        (keyword)
+        (name
+          (identifier))
+        (semicolon))
+      (object_section
+        (metadata_keyword)
+        (object_body
+          (object_section
+            (metadata_keyword)
+            (parenthesized_block
+              (integer)
+              (semicolon)
+              (quoted_identifier)
+              (semicolon)
+              (control_keyword)
+              (bracketed_block
+                (integer)))
+            (object_body
+              (property_assignment
+                (name
+                  (identifier))
+                (string)
+                (semicolon))))
+          (object_section
+            (metadata_keyword)
+            (parenthesized_block
+              (integer)
+              (semicolon)
+              (identifier)
+              (semicolon)
+              (control_keyword))
+            (object_body
+              (property_assignment
+                (name
+                  (identifier))
+                (string)
+                (semicolon))
+              (property_assignment
+                (keyword)
+                (name
+                  (identifier))
+                (semicolon))
+              (property_assignment
+                (name
+                  (identifier))
+                (property_keyword)
+                (parenthesized_block
+                  (quoted_identifier)
+                  (operator)
+                  (identifier)
+                  (property_keyword)
+                  (parenthesized_block
+                    (quoted_identifier)
+                    (operator)
+                    (metadata_keyword)
+                    (parenthesized_block
+                      (quoted_identifier))))
+                (semicolon))))))
+      (key_section
+        (kw_keys)
+        (object_body
+          (key_declaration
+            (kw_key)
+            (name_or_keyword
+              (name
+                (identifier)))
+            (semicolon)
+            (key_field_list
+              (name_or_keyword
+                (name
+                  (quoted_identifier))))
+            (object_body
+              (property_assignment
+                (name
+                  (identifier))
+                (name
+                  (identifier))
+                (semicolon)))))))))
+
+================================================================================
+construct: report requestpage
+================================================================================
+
+report 50103 "Customer Listing"
+{
+    dataset
+    {
+        dataitem(Customer; Customer)
+        {
+            column(No; "No.")
+            {
+            }
+        }
+    }
+
+    requestpage
+    {
+        layout
+        {
+            area(Content)
+            {
+                group(Options)
+                {
+                    field(ShowDetails; ShowDetails)
+                    {
+                    }
+                }
+            }
+        }
+    }
+
+    var
+        ShowDetails: Boolean;
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (object_declaration
+    (kw_report)
+    (integer)
+    (name_or_keyword
+      (name
+        (quoted_identifier)))
+    (object_body
+      (object_section
+        (metadata_keyword)
+        (object_body
+          (object_section
+            (metadata_keyword)
+            (parenthesized_block
+              (identifier)
+              (semicolon)
+              (identifier))
+            (object_body
+              (object_section
+                (metadata_keyword)
+                (parenthesized_block
+                  (identifier)
+                  (semicolon)
+                  (quoted_identifier))
+                (object_body))))))
+      (object_section
+        (metadata_keyword)
+        (object_body
+          (object_section
+            (metadata_keyword)
+            (object_body
+              (object_section
+                (metadata_keyword)
+                (parenthesized_block
+                  (identifier))
+                (object_body
+                  (object_section
+                    (metadata_keyword)
+                    (parenthesized_block
+                      (identifier))
+                    (object_body
+                      (object_section
+                        (metadata_keyword)
+                        (parenthesized_block
+                          (identifier)
+                          (semicolon)
+                          (identifier))
+                        (object_body))))))))))
+      (object_var_section
+        (kw_var)
+        (object_variable_declaration
+          (regular_variable_declaration
+            (name_or_keyword
+              (name
+                (identifier)))
+            (operator)
+            (type_reference
+              (kw_boolean))
+            (semicolon)))))))
+
+================================================================================
+construct: report rendering
+================================================================================
+
+report 50104 "Customer Statement"
+{
+    dataset
+    {
+        dataitem(Customer; Customer)
+        {
+            column(No; "No.")
+            {
+            }
+        }
+    }
+
+    rendering
+    {
+        layout(RDLCLayout)
+        {
+            Type = RDLC;
+            LayoutFile = 'CustomerStatement.rdl';
+        }
+    }
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (object_declaration
+    (kw_report)
+    (integer)
+    (name_or_keyword
+      (name
+        (quoted_identifier)))
+    (object_body
+      (object_section
+        (metadata_keyword)
+        (object_body
+          (object_section
+            (metadata_keyword)
+            (parenthesized_block
+              (identifier)
+              (semicolon)
+              (identifier))
+            (object_body
+              (object_section
+                (metadata_keyword)
+                (parenthesized_block
+                  (identifier)
+                  (semicolon)
+                  (quoted_identifier))
+                (object_body))))))
+      (object_section
+        (metadata_keyword)
+        (object_body
+          (object_section
+            (metadata_keyword)
+            (parenthesized_block
+              (identifier))
+            (object_body
+              (property_assignment
+                (metadata_keyword)
+                (name
+                  (identifier))
+                (semicolon))
+              (property_assignment
+                (name
+                  (identifier))
+                (string)
+                (semicolon)))))))))
+
+================================================================================
+construct: page views
+================================================================================
+
+page 50105 "Sales Document Views"
+{
+    PageType = List;
+    SourceTable = "Sales Header";
+    UsageCategory = Lists;
+    ApplicationArea = All;
+
+    layout
+    {
+        area(Content)
+        {
+            repeater(Group)
+            {
+                field("No."; Rec."No.")
+                {
+                    ApplicationArea = All;
+                }
+                field("Sell-to Customer No."; Rec."Sell-to Customer No.")
+                {
+                    ApplicationArea = All;
+                }
+            }
+        }
+    }
+
+    views
+    {
+        view(OpenOnly)
+        {
+            Caption = 'Open';
+            Filters = where(Status = const(Open));
+        }
+    }
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (object_declaration
+    (kw_page)
+    (integer)
+    (name_or_keyword
+      (name
+        (quoted_identifier)))
+    (object_body
+      (property_assignment
+        (name
+          (identifier))
+        (control_keyword)
+        (semicolon))
+      (property_assignment
+        (name
+          (identifier))
+        (name
+          (quoted_identifier))
+        (semicolon))
+      (property_assignment
+        (name
+          (identifier))
+        (name
+          (identifier))
+        (semicolon))
+      (property_assignment
+        (name
+          (identifier))
+        (name
+          (identifier))
+        (semicolon))
+      (object_section
+        (metadata_keyword)
+        (object_body
+          (object_section
+            (metadata_keyword)
+            (parenthesized_block
+              (identifier))
+            (object_body
+              (object_section
+                (metadata_keyword)
+                (parenthesized_block
+                  (metadata_keyword))
+                (object_body
+                  (object_section
+                    (metadata_keyword)
+                    (parenthesized_block
+                      (quoted_identifier)
+                      (semicolon)
+                      (identifier)
+                      (operator)
+                      (quoted_identifier))
+                    (object_body
+                      (property_assignment
+                        (name
+                          (identifier))
+                        (name
+                          (identifier))
+                        (semicolon))))
+                  (object_section
+                    (metadata_keyword)
+                    (parenthesized_block
+                      (quoted_identifier)
+                      (semicolon)
+                      (identifier)
+                      (operator)
+                      (quoted_identifier))
+                    (object_body
+                      (property_assignment
+                        (name
+                          (identifier))
+                        (name
+                          (identifier))
+                        (semicolon))))))))))
+      (object_section
+        (keyword)
+        (object_body
+          (object_section
+            (keyword)
+            (parenthesized_block
+              (identifier))
+            (object_body
+              (property_assignment
+                (name
+                  (identifier))
+                (string)
+                (semicolon))
+              (property_assignment
+                (name
+                  (identifier))
+                (property_keyword)
+                (parenthesized_block
+                  (identifier)
+                  (operator)
+                  (property_keyword)
+                  (parenthesized_block
+                    (identifier)))
+                (semicolon)))))))))
+
+================================================================================
+construct: page usercontrol
+================================================================================
+
+page 50106 "Sales Chart Card"
+{
+    PageType = Card;
+    SourceTable = "Sales Header";
+    UsageCategory = Administration;
+    ApplicationArea = All;
+
+    layout
+    {
+        area(Content)
+        {
+            usercontrol(Chart; "Microsoft.Dynamics.Nav.Client.BusinessChart")
+            {
+            }
+        }
+    }
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (object_declaration
+    (kw_page)
+    (integer)
+    (name_or_keyword
+      (name
+        (quoted_identifier)))
+    (object_body
+      (property_assignment
+        (name
+          (identifier))
+        (name
+          (identifier))
+        (semicolon))
+      (property_assignment
+        (name
+          (identifier))
+        (name
+          (quoted_identifier))
+        (semicolon))
+      (property_assignment
+        (name
+          (identifier))
+        (name
+          (identifier))
+        (semicolon))
+      (property_assignment
+        (name
+          (identifier))
+        (name
+          (identifier))
+        (semicolon))
+      (object_section
+        (metadata_keyword)
+        (object_body
+          (object_section
+            (metadata_keyword)
+            (parenthesized_block
+              (identifier))
+            (object_body
+              (object_section
+                (metadata_keyword)
+                (parenthesized_block
+                  (identifier)
+                  (semicolon)
+                  (quoted_identifier))
+                (object_body)))))))))
+
+================================================================================
+construct: table fieldgroups
+================================================================================
+
+table 50107 "Item Lookup Buffer"
+{
+    DataClassification = CustomerContent;
+
+    fields
+    {
+        field(1; "No."; Code[20])
+        {
+            Caption = 'No.';
+        }
+        field(2; Description; Text[100])
+        {
+            Caption = 'Description';
+        }
+    }
+
+    keys
+    {
+        key(PK; "No.")
+        {
+            Clustered = true;
+        }
+    }
+
+    fieldgroups
+    {
+        fieldgroup(DropDown; "No.", Description)
+        {
+        }
+    }
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (object_declaration
+    (kw_table)
+    (integer)
+    (name_or_keyword
+      (name
+        (quoted_identifier)))
+    (object_body
+      (property_assignment
+        (keyword)
+        (name
+          (identifier))
+        (semicolon))
+      (object_section
+        (metadata_keyword)
+        (object_body
+          (object_section
+            (metadata_keyword)
+            (parenthesized_block
+              (integer)
+              (semicolon)
+              (quoted_identifier)
+              (semicolon)
+              (control_keyword)
+              (bracketed_block
+                (integer)))
+            (object_body
+              (property_assignment
+                (name
+                  (identifier))
+                (string)
+                (semicolon))))
+          (object_section
+            (metadata_keyword)
+            (parenthesized_block
+              (integer)
+              (semicolon)
+              (identifier)
+              (semicolon)
+              (control_keyword)
+              (bracketed_block
+                (integer)))
+            (object_body
+              (property_assignment
+                (name
+                  (identifier))
+                (string)
+                (semicolon))))))
+      (key_section
+        (kw_keys)
+        (object_body
+          (key_declaration
+            (kw_key)
+            (name_or_keyword
+              (name
+                (identifier)))
+            (semicolon)
+            (key_field_list
+              (name_or_keyword
+                (name
+                  (quoted_identifier))))
+            (object_body
+              (property_assignment
+                (name
+                  (identifier))
+                (name
+                  (identifier))
+                (semicolon))))))
+      (object_section
+        (metadata_keyword)
+        (object_body
+          (object_section
+            (metadata_keyword)
+            (parenthesized_block
+              (identifier)
+              (semicolon)
+              (quoted_identifier)
+              (comma)
+              (identifier))
+            (object_body)))))))
+
+================================================================================
+construct: query elements
+================================================================================
+
+query 50108 "Customer Lookup"
+{
+    QueryType = Normal;
+
+    elements
+    {
+        dataitem(Customer; Customer)
+        {
+            column(No; "No.")
+            {
+            }
+            column(Name; Name)
+            {
+            }
+        }
+    }
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (object_declaration
+    (kw_query)
+    (integer)
+    (name_or_keyword
+      (name
+        (quoted_identifier)))
+    (object_body
+      (property_assignment
+        (name
+          (identifier))
+        (name
+          (identifier))
+        (semicolon))
+      (object_section
+        (metadata_keyword)
+        (object_body
+          (object_section
+            (metadata_keyword)
+            (parenthesized_block
+              (identifier)
+              (semicolon)
+              (identifier))
+            (object_body
+              (object_section
+                (metadata_keyword)
+                (parenthesized_block
+                  (identifier)
+                  (semicolon)
+                  (quoted_identifier))
+                (object_body))
+              (object_section
+                (metadata_keyword)
+                (parenthesized_block
+                  (identifier)
+                  (semicolon)
+                  (identifier))
+                (object_body)))))))))
+
+================================================================================
+construct: xmlport schema
+================================================================================
+
+xmlport 50109 "Customer Export"
+{
+    Direction = Export;
+    Format = Xml;
+
+    schema
+    {
+        textelement(Root)
+        {
+            tableelement(Customer; Customer)
+            {
+                fieldelement(No; Customer."No.")
+                {
+                }
+            }
+        }
+    }
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (object_declaration
+    (kw_xmlport)
+    (integer)
+    (name_or_keyword
+      (name
+        (quoted_identifier)))
+    (object_body
+      (property_assignment
+        (name
+          (identifier))
+        (name
+          (identifier))
+        (semicolon))
+      (property_assignment
+        (name
+          (identifier))
+        (name
+          (identifier))
+        (semicolon))
+      (object_section
+        (metadata_keyword)
+        (object_body
+          (object_section
+            (metadata_keyword)
+            (parenthesized_block
+              (identifier))
+            (object_body
+              (object_section
+                (metadata_keyword)
+                (parenthesized_block
+                  (identifier)
+                  (semicolon)
+                  (identifier))
+                (object_body
+                  (object_section
+                    (metadata_keyword)
+                    (parenthesized_block
+                      (identifier)
+                      (semicolon)
+                      (identifier)
+                      (operator)
+                      (quoted_identifier))
+                    (object_body)))))))))))
+
+================================================================================
+construct: DotNet type
+================================================================================
+
+codeunit 50110 "DotNet String Helper"
+{
+    procedure ClearValue()
+    var
+        MyVar: DotNet String;
+    begin
+        Clear(MyVar);
+    end;
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (object_declaration
+    (kw_codeunit)
+    (integer)
+    (name_or_keyword
+      (name
+        (quoted_identifier)))
+    (object_body
+      (procedure_declaration
+        (kw_procedure)
+        (name
+          (identifier))
+        (parameter_list)
+        (var_section
+          (kw_var)
+          (variable_declaration
+            (regular_variable_declaration
+              (name_or_keyword
+                (name
+                  (identifier)))
+              (operator)
+              (type_reference
+                (kw_dotnet)
+                (name_or_keyword
+                  (name
+                    (identifier))))
+              (semicolon))))
+        (begin_end_block
+          (kw_begin)
+          (statement_list
+            (statement
+              (expression_statement
+                (expression
+                  (unary_expression
+                    (postfix_expression
+                      (primary_expression
+                        (name
+                          (identifier)))
+                      (call_suffix
+                        (argument_list
+                          (expression_list
+                            (expression
+                              (unary_expression
+                                (postfix_expression
+                                  (primary_expression
+                                    (name
+                                      (identifier))))))))))))))
+            (semicolon))
+          (kw_end))
+        (semicolon)))))
+
+================================================================================
+construct: BigInteger variable and literal
+================================================================================
+
+codeunit 50111 "Big Number Helper"
+{
+    procedure BigValue(): BigInteger
+    var
+        Big: BigInteger;
+    begin
+        Big := 1234567890123L;
+        exit(Big);
+    end;
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (object_declaration
+    (kw_codeunit)
+    (integer)
+    (name_or_keyword
+      (name
+        (quoted_identifier)))
+    (object_body
+      (procedure_declaration
+        (kw_procedure)
+        (name
+          (identifier))
+        (parameter_list)
+        (operator)
+        (type_reference
+          (kw_biginteger))
+        (var_section
+          (kw_var)
+          (variable_declaration
+            (regular_variable_declaration
+              (name_or_keyword
+                (name
+                  (identifier)))
+              (operator)
+              (type_reference
+                (kw_biginteger))
+              (semicolon))))
+        (begin_end_block
+          (kw_begin)
+          (statement_list
+            (statement
+              (expression_statement
+                (expression
+                  (unary_expression
+                    (postfix_expression
+                      (primary_expression
+                        (name
+                          (identifier)))))
+                  (binary_operator
+                    (operator))
+                  (unary_expression
+                    (postfix_expression
+                      (primary_expression
+                        (integer)))))))
+            (semicolon)
+            (statement
+              (exit_statement
+                (kw_exit)
+                (argument_list
+                  (expression_list
+                    (expression
+                      (unary_expression
+                        (postfix_expression
+                          (primary_expression
+                            (name
+                              (identifier))))))))))
+            (semicolon))
+          (kw_end))
+        (semicolon)))))
+
+================================================================================
+construct: namespace and using
+================================================================================
+
+namespace Contoso.Sales;
+
+using Microsoft.Sales.Customer;
+
+codeunit 50112 "Contoso Customer Check"
+{
+    procedure IsBlocked(CustomerNo: Code[20]): Boolean
+    var
+        Customer: Record Customer;
+    begin
+        if not Customer.Get(CustomerNo) then
+            exit(false);
+
+        exit(Customer.Blocked <> Customer.Blocked::" ");
+    end;
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (namespace_or_using_declaration
+    (metadata_keyword)
+    (qualified_name
+      (name
+        (identifier))
+      (name
+        (identifier)))
+    (semicolon))
+  (namespace_or_using_declaration
+    (metadata_keyword)
+    (qualified_name
+      (name
+        (identifier))
+      (name
+        (identifier))
+      (name
+        (identifier)))
+    (semicolon))
+  (object_declaration
+    (kw_codeunit)
+    (integer)
+    (name_or_keyword
+      (name
+        (quoted_identifier)))
+    (object_body
+      (procedure_declaration
+        (kw_procedure)
+        (name
+          (identifier))
+        (parameter_list
+          (parameter
+            (name_or_keyword
+              (name
+                (identifier)))
+            (operator)
+            (type_reference
+              (kw_code)
+              (bracketed_block
+                (integer)))))
+        (operator)
+        (type_reference
+          (kw_boolean))
+        (var_section
+          (kw_var)
+          (variable_declaration
+            (regular_variable_declaration
+              (name_or_keyword
+                (name
+                  (identifier)))
+              (operator)
+              (type_reference
+                (kw_record)
+                (name_or_keyword
+                  (name
+                    (identifier))))
+              (semicolon))))
+        (begin_end_block
+          (kw_begin)
+          (statement_list
+            (statement
+              (if_statement
+                (kw_if)
+                (expression
+                  (unary_expression
+                    (unary_operator
+                      (op_not))
+                    (unary_expression
+                      (postfix_expression
+                        (primary_expression
+                          (name
+                            (identifier)))
+                        (member_call_suffix
+                          (name
+                            (identifier))
+                          (argument_list
+                            (expression_list
+                              (expression
+                                (unary_expression
+                                  (postfix_expression
+                                    (primary_expression
+                                      (name
+                                        (identifier)))))))))))))
+                (kw_then)
+                (statement
+                  (exit_statement
+                    (kw_exit)
+                    (argument_list
+                      (expression_list
+                        (expression
+                          (unary_expression
+                            (postfix_expression
+                              (primary_expression
+                                (name
+                                  (identifier))))))))))))
+            (semicolon)
+            (statement
+              (exit_statement
+                (kw_exit)
+                (argument_list
+                  (expression_list
+                    (expression
+                      (unary_expression
+                        (postfix_expression
+                          (primary_expression
+                            (name
+                              (identifier)))
+                          (member_suffix
+                            (name
+                              (identifier)))))
+                      (binary_operator
+                        (operator))
+                      (unary_expression
+                        (postfix_expression
+                          (primary_expression
+                            (name
+                              (identifier)))
+                          (member_suffix
+                            (name
+                              (identifier)))
+                          (scope_suffix
+                            (name
+                              (quoted_identifier))))))))))
+            (semicolon))
+          (kw_end))
+        (semicolon)))))

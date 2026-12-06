@@ -106,6 +106,9 @@ pub mod data {
 mod corpus_queries;
 
 #[cfg(test)]
+mod symbol_cases;
+
+#[cfg(test)]
 mod tests {
     #[test]
     fn preprocessor_symbols_apply_to_the_parse_inside_the_call() {
@@ -1170,5 +1173,268 @@ codeunit 50100 "Procedure Boundary"
             2,
             "expected two patterns matching {pattern}"
         );
+    }
+
+    /// Texts of the `statement` nodes, sorted. Inactive branches have none.
+    fn statement_texts(tree: &Tree, source: &str) -> Vec<String> {
+        let mut calls = Vec::new();
+        let mut stack = vec![tree.root_node()];
+        while let Some(node) = stack.pop() {
+            if node.kind() == "statement" {
+                calls.push(node.utf8_text(source.as_bytes()).unwrap().to_string());
+                continue;
+            }
+            let mut cursor = node.walk();
+            stack.extend(node.children(&mut cursor));
+        }
+        calls.sort();
+        calls
+    }
+
+    /// `#if` nesting at `depth`: 63 active levels, an inactive 64th, then
+    /// `depth - 64` levels inside it. Only `Shown63()` and `Shown()` are code.
+    fn nested_if_source(depth: usize) -> String {
+        let mut source =
+            String::from("#define ACTIVE\ncodeunit 50100 T\n{\n    procedure P()\n    begin\n");
+        source.push_str(&"#if ACTIVE\n".repeat(63));
+        source.push_str("#if MISSING\n");
+        source.push_str(&"#if ACTIVE\n".repeat(depth - 64));
+        source.push_str("        Deep();\n");
+        source.push_str(&"#endif\n".repeat(depth - 64));
+        source.push_str("        Hidden();\n#endif\n        Shown63();\n");
+        source.push_str(&"#endif\n".repeat(63));
+        source.push_str("        Shown();\n    end;\n}\n");
+        source
+    }
+
+    /// Levels past the 64 tracked frames are counted in a type that holds any
+    /// depth a source can reach, so each closing directive pops a tracked
+    /// frame only when no untracked level is open.
+    #[test]
+    fn if_nesting_at_any_depth_closes_back_to_the_tracked_frames() {
+        for depth in [64, 65, 66, 319, 320, 321, 1000] {
+            let source = nested_if_source(depth);
+            let tree = parse(&source);
+            assert_eq!(
+                statement_texts(&tree, &source),
+                ["Shown()", "Shown63()"],
+                "depth {depth}"
+            );
+        }
+    }
+
+    /// An edit re-lexes from the scanner state saved in the tree, so the
+    /// untracked count must survive serialisation.
+    #[test]
+    fn if_nesting_past_the_tracked_frames_survives_an_edit_inside_the_nest() {
+        let source = nested_if_source(1000);
+        let mut parser = Parser::new();
+        parser.set_language(&super::LANGUAGE.into()).unwrap();
+        let mut tree = parser.parse(&source, None).unwrap();
+
+        for (old, new) in [("Deep();", "Deeper();"), ("Hidden();", "Hiddenx();")] {
+            let start = source.find(old).unwrap();
+            let edited = source.replacen(old, new, 1);
+            let position = |offset: usize| {
+                let row = source[..offset].matches('\n').count();
+                let column = offset - source[..offset].rfind('\n').map_or(0, |i| i + 1);
+                tree_sitter::Point { row, column }
+            };
+            let mut old_tree = tree.clone();
+            old_tree.edit(&tree_sitter::InputEdit {
+                start_byte: start,
+                old_end_byte: start + old.len(),
+                new_end_byte: start + new.len(),
+                start_position: position(start),
+                old_end_position: position(start + old.len()),
+                new_end_position: tree_sitter::Point {
+                    row: position(start).row,
+                    column: position(start).column + new.len(),
+                },
+            });
+            let reparsed = parser.parse(&edited, Some(&old_tree)).unwrap();
+            assert!(!reparsed.root_node().has_error(), "edit {old} -> {new}");
+            assert_eq!(
+                statement_texts(&reparsed, &edited),
+                ["Shown()", "Shown63()"],
+                "edit {old} -> {new}"
+            );
+            tree = parser.parse(&source, None).unwrap();
+        }
+    }
+
+    /// The `#if`, `#if not` and `#elif` forms after `#define X`, after
+    /// `#undef X` and with no directive, with unknown symbols false. The cases
+    /// with unknown symbols true are in `tests/unknown_symbol_fallback.rs`,
+    /// which runs in its own process because the scanner reads that setting
+    /// from the environment.
+    #[test]
+    fn preprocessor_symbol_states_with_unknown_symbols_false() {
+        for (directive, condition, active) in super::symbol_cases::SYMBOL_STATE_CASES {
+            let source = super::symbol_cases::symbol_state_source(directive, condition);
+            let tree = parse(&source);
+            let active = active
+                .unwrap_or_else(|| super::symbol_cases::unknown_case_is_active(condition, false));
+            let expected = if active { "Yes()" } else { "No()" };
+            assert_eq!(
+                statement_texts(&tree, &source),
+                [expected],
+                "{directive:?} then {condition:?}"
+            );
+        }
+    }
+
+    /// A documentation attribute value ends at the quote that opened it.
+    #[test]
+    fn doc_comment_values_close_at_their_own_quote() {
+        let source = "/// <see cref=\"O'Brien\"/>\n/// <see cref='say \"x\"'/>\n/// <see cref=\"open\ncodeunit 50100 T\n{\n}\n";
+        let tree = parse(source);
+        let mut values = Vec::new();
+        let mut stack = vec![tree.root_node()];
+        while let Some(node) = stack.pop() {
+            if node.kind() == "doc_comment_value" {
+                values.push(&source[node.byte_range()]);
+            }
+            let mut cursor = node.walk();
+            stack.extend(node.children(&mut cursor));
+        }
+        values.sort_unstable();
+        assert_eq!(values, ["O'Brien", "open", "say \"x\""]);
+        let object = find_kind(tree.root_node(), "object_declaration").expect("object");
+        assert_eq!(object.parent().unwrap().kind(), "source_file");
+    }
+
+    /// A directive line ends at LF, CRLF, a lone CR or the end of the input,
+    /// and the directive token does not include the line end.
+    #[test]
+    fn a_pragma_ends_at_every_line_end() {
+        for newline in ["\n", "\r\n", "\r"] {
+            let source = format!(
+                "#pragma warning disable AA0001{newline}codeunit 50100 T{newline}{{{newline}}}{newline}"
+            );
+            let tree = parse(&source);
+            let directive = find_kind(tree.root_node(), "directive").expect("directive");
+            assert_eq!(
+                &source[directive.byte_range()],
+                "#pragma warning disable AA0001",
+                "{newline:?}"
+            );
+            assert!(
+                find_kind(tree.root_node(), "object_declaration").is_some(),
+                "{newline:?}"
+            );
+        }
+    }
+
+    /// Every directive kind gives the same tree with LF, CRLF and lone CR
+    /// line ends, no directive holds its line end, and the object after the
+    /// directives is parsed.
+    #[test]
+    fn every_directive_kind_ends_at_every_line_end() {
+        let sources: &[&[&str]] = &[
+            &[
+                "#pragma warning disable AA0001",
+                "codeunit 50100 T",
+                "{",
+                "}",
+            ],
+            &["#define FLAG", "#undef FLAG", "codeunit 50100 T", "{", "}"],
+            &[
+                "codeunit 50100 T",
+                "{",
+                "    #region Helpers",
+                "    procedure P()",
+                "    begin",
+                "#if FLAG",
+                "        A();",
+                "#elif OTHER",
+                "        B();",
+                "#else",
+                "        C();",
+                "#endif",
+                "    end;",
+                "    #endregion",
+                "}",
+            ],
+        ];
+        for lines in sources {
+            let mut shapes = Vec::new();
+            for newline in ["\n", "\r\n", "\r"] {
+                let source = lines.join(newline) + newline;
+                let tree = parse(&source);
+                assert!(
+                    find_kind(tree.root_node(), "object_declaration").is_some(),
+                    "{source:?}"
+                );
+                let mut stack = vec![tree.root_node()];
+                while let Some(node) = stack.pop() {
+                    if matches!(node.kind(), "directive" | "inactive_code") {
+                        let text = &source[node.byte_range()];
+                        assert!(!text.contains(['\r', '\n']), "{text:?} in {source:?}");
+                    }
+                    let mut cursor = node.walk();
+                    stack.extend(node.children(&mut cursor));
+                }
+                shapes.push(tree.root_node().to_sexp());
+            }
+            assert_eq!(shapes[0], shapes[1], "{lines:?} with CRLF");
+            assert_eq!(shapes[0], shapes[2], "{lines:?} with a lone CR");
+        }
+    }
+
+    /// The region patterns of `folds.scm` match the directive text, which
+    /// holds no line end, so a bare `#endregion` closes the fold with any line
+    /// end.
+    #[test]
+    fn folds_query_pairs_regions_at_every_line_end() {
+        for newline in ["\n", "\r\n", "\r"] {
+            let source = [
+                "codeunit 50100 T",
+                "{",
+                "    #region Helpers",
+                "    #endregion",
+                "}",
+                "",
+            ]
+            .join(newline);
+            let starts = captured_texts(super::FOLDS_QUERY, "fold.region.start", &source);
+            let ends = captured_texts(super::FOLDS_QUERY, "fold.region.end", &source);
+            assert_eq!(starts, ["#region Helpers"], "{newline:?}");
+            assert_eq!(ends, ["#endregion"], "{newline:?}");
+        }
+    }
+
+    /// A name that starts with a keyword and goes on with a letter outside
+    /// ASCII is one identifier, as the grammar's `identifier` rule reads it.
+    /// `×` is not a letter but is in that rule's range, so it joins the name.
+    #[test]
+    fn keyword_prefixed_names_with_non_ascii_letters_are_identifiers() {
+        let names = ["Textänderung", "beginé", "endÆ", "ifø", "case×"];
+        let mut source = String::from("codeunit 50100 T\n{\n    procedure P()\n    var\n");
+        for name in names {
+            source.push_str(&format!("        {name}: Integer;\n"));
+        }
+        source.push_str("    begin\n");
+        for name in names {
+            source.push_str(&format!("        {name} := 1;\n"));
+        }
+        source.push_str("    end;\n}\n");
+        let tree = parse(&source);
+        let mut identifiers = Vec::new();
+        let mut stack = vec![tree.root_node()];
+        while let Some(node) = stack.pop() {
+            if node.kind() == "identifier" {
+                identifiers.push(&source[node.byte_range()]);
+            }
+            let mut cursor = node.walk();
+            stack.extend(node.children(&mut cursor));
+        }
+        for name in names {
+            assert_eq!(
+                identifiers.iter().filter(|text| **text == name).count(),
+                2,
+                "{name} in {identifiers:?}"
+            );
+        }
     }
 }

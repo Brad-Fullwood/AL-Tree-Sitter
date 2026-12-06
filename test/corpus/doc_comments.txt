@@ -151,3 +151,59 @@ codeunit 50100 Docs
           (doc_comment_name)
           (doc_comment_delimiter))
         (doc_comment_text)))))
+
+================================================================================
+attribute values close at the quote that opened them
+================================================================================
+
+/// <see cref="O'Brien"/>
+/// <see cref='say "x"'/>
+/// <see cref="open
+codeunit 50100 T
+{
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (comment
+    (doc_comment_delimiter)
+    (doc_comment_text)
+    (doc_comment_tag
+      (doc_comment_delimiter)
+      (doc_comment_name)
+      (doc_comment_attribute)
+      (doc_comment_delimiter)
+      (doc_comment_quote)
+      (doc_comment_value)
+      (doc_comment_quote)
+      (doc_comment_delimiter)))
+  (comment
+    (doc_comment_delimiter)
+    (doc_comment_text)
+    (doc_comment_tag
+      (doc_comment_delimiter)
+      (doc_comment_name)
+      (doc_comment_attribute)
+      (doc_comment_delimiter)
+      (doc_comment_quote)
+      (doc_comment_value)
+      (doc_comment_quote)
+      (doc_comment_delimiter)))
+  (comment
+    (doc_comment_delimiter)
+    (doc_comment_text)
+    (doc_comment_tag
+      (doc_comment_delimiter)
+      (doc_comment_name)
+      (doc_comment_attribute)
+      (doc_comment_delimiter)
+      (doc_comment_quote)
+      (doc_comment_value)))
+  (object_declaration
+    (kw_codeunit)
+    (integer)
+    (name_or_keyword
+      (name
+        (identifier)))
+    (object_body)))

@@ -15,6 +15,8 @@ const REPO_TEST_CONFIG: &str = "tests/test_repos.toml";
 const REPO_TEST_WORKDIR: &str = "tests/.repos";
 const FIXTURES_INVALID_DIR: &str = "tests/fixtures/invalid";
 const FIXTURES_VALID_DIR: &str = "tests/fixtures/valid";
+/// Templates of the generated grammar sources, relative to the grammar root.
+const TEMPLATE_DIR: &str = "generator/tools/al-gen/templates";
 /// Schema the generated `themes/bc-themes.json` declares, so an editor
 /// validates and completes the theme file.
 const ZED_THEME_SCHEMA: &str = "https://zed.dev/schema/themes/v0.2.0.json";
@@ -26,6 +28,15 @@ struct Options {
     zed_language_only: bool,
     structural_queries_only: bool,
     themes_only: bool,
+    sources_only: bool,
+    /// Grammar root that `--sources-only` reads and writes instead of this
+    /// checkout, so a check can regenerate into a copy.
+    root: Option<PathBuf>,
+    /// Folder that receives `languages/al` and `themes`, given with
+    /// `--zed-root`. Without it they go to the parent project.
+    zed_root: Option<PathBuf>,
+    /// `--no-zed-assets`: the full run regenerates only the grammar.
+    no_zed_assets: bool,
 }
 
 #[derive(Debug, PartialEq)]
@@ -51,28 +62,87 @@ fn project_roots(manifest_dir: &Path) -> Result<ProjectRoots> {
 }
 
 fn parse_options() -> Result<Options> {
+    parse_options_from(std::env::args().skip(1))
+}
+
+fn parse_options_from(arguments: impl IntoIterator<Item = String>) -> Result<Options> {
     let mut options = Options::default();
-    for argument in std::env::args().skip(1) {
+    let mut arguments = arguments.into_iter();
+    while let Some(argument) = arguments.next() {
         match argument.as_str() {
             "--test" | "--tests" => options.repo_tests = true,
             "--repo-tests-only" => options.repo_tests_only = true,
             "--zed-language-only" => options.zed_language_only = true,
             "--structural-queries-only" => options.structural_queries_only = true,
             "--themes-only" => options.themes_only = true,
+            "--sources-only" => options.sources_only = true,
+            "--root" => {
+                let root = arguments.next().context("--root needs a directory")?;
+                options.root = Some(PathBuf::from(root));
+            }
+            "--zed-root" => {
+                let root = arguments.next().context("--zed-root needs a directory")?;
+                options.zed_root = Some(PathBuf::from(root));
+            }
+            "--no-zed-assets" => options.no_zed_assets = true,
             _ => anyhow::bail!("Unknown argument: {argument}"),
         }
     }
     let exclusive_modes = usize::from(options.repo_tests_only)
         + usize::from(options.zed_language_only)
         + usize::from(options.structural_queries_only)
-        + usize::from(options.themes_only);
+        + usize::from(options.themes_only)
+        + usize::from(options.sources_only);
     if exclusive_modes > 1 || (options.repo_tests && exclusive_modes > 0) {
         anyhow::bail!(
-            "--test, --repo-tests-only, --zed-language-only, --structural-queries-only and \
-             --themes-only are mutually exclusive"
+            "--test, --repo-tests-only, --zed-language-only, --structural-queries-only, \
+             --themes-only and --sources-only are mutually exclusive"
         );
     }
+    if options.root.is_some() && !options.sources_only {
+        anyhow::bail!("--root is only valid with --sources-only");
+    }
+    if options.zed_root.is_some() && options.no_zed_assets {
+        anyhow::bail!("--zed-root and --no-zed-assets are mutually exclusive");
+    }
+    let writes_zed_assets =
+        !(options.repo_tests_only || options.structural_queries_only || options.sources_only);
+    if (options.zed_root.is_some() || options.no_zed_assets) && !writes_zed_assets {
+        anyhow::bail!("--zed-root and --no-zed-assets apply only to runs that write Zed files");
+    }
+    if options.no_zed_assets && (options.zed_language_only || options.themes_only) {
+        anyhow::bail!("--no-zed-assets leaves nothing to do for this mode");
+    }
     Ok(options)
+}
+
+/// True when `dir` is the AL Zed extension that holds this grammar: its
+/// `extension.toml` has a `[grammars.al]` table and it has `languages/al`.
+fn is_zed_extension_root(dir: &Path) -> bool {
+    let declares_grammar = fs::read_to_string(dir.join("extension.toml"))
+        .is_ok_and(|text| text.lines().any(|line| line.trim() == "[grammars.al]"));
+    declares_grammar && dir.join("languages/al").is_dir()
+}
+
+/// The folder that receives the Zed language files and themes: the one given
+/// with `--zed-root`, or the parent project when it is the AL Zed extension.
+/// Called before the first write, so a standalone checkout writes nothing.
+fn zed_asset_root(explicit: Option<&Path>, parent: &Path) -> Result<PathBuf> {
+    if let Some(dir) = explicit {
+        if !dir.is_dir() {
+            anyhow::bail!("--zed-root is not a directory: {}", dir.display());
+        }
+        return Ok(dir.to_path_buf());
+    }
+    if is_zed_extension_root(parent) {
+        return Ok(parent.to_path_buf());
+    }
+    anyhow::bail!(
+        "{} is not the AL Zed extension: it has no extension.toml with a [grammars.al] \
+         table and a languages/al folder. Pass --zed-root <dir> to write the Zed language \
+         files and themes into <dir>, or --no-zed-assets to regenerate the grammar alone.",
+        parent.display()
+    )
 }
 
 fn main() -> Result<()> {
@@ -91,8 +161,28 @@ fn main() -> Result<()> {
         return Ok(());
     }
 
+    // Renders the scanner, keyword tables and grammar from the committed
+    // `data/keywords.json` and the templates, then the parser and the
+    // structural queries. It needs no AL extension, so CI can check that the
+    // committed outputs match their inputs.
+    if options.sources_only {
+        let root = options.root.unwrap_or(tree_sitter_root);
+        generate_sources_from_data(&root)?;
+        return Ok(());
+    }
+
+    let zed_root = if options.no_zed_assets || options.structural_queries_only {
+        None
+    } else {
+        Some(zed_asset_root(
+            options.zed_root.as_deref(),
+            &extension_root,
+        )?)
+    };
+
     if options.zed_language_only {
-        zed_language::generate(&extension_root, &tree_sitter_root.join("queries"))?;
+        let zed_root = zed_root.context("the Zed folder was resolved above")?;
+        zed_language::generate(&zed_root, &tree_sitter_root.join("queries"))?;
         return Ok(());
     }
 
@@ -113,7 +203,8 @@ fn main() -> Result<()> {
     if options.themes_only {
         let extension_path = find_al_extension()?;
         println!("Extension: {}", extension_path.display());
-        generate_themes(&extension_path, &extension_root.join("themes"))?;
+        let zed_root = zed_root.context("the Zed folder was resolved above")?;
+        generate_themes(&extension_path, &zed_root.join("themes"))?;
         return Ok(());
     }
 
@@ -135,12 +226,18 @@ fn main() -> Result<()> {
     let src_dir = tree_sitter_root.join("src");
     fs::create_dir_all(&src_dir)?;
 
+    let template_dir = tree_sitter_root.join(TEMPLATE_DIR);
     generate_keywords_c(&keywords, path_str(&src_dir)?)?;
-    generate_scanner_c(&keywords, &external_tokens, path_str(&src_dir)?)?;
+    generate_scanner_c(&template_dir, &external_tokens, path_str(&src_dir)?)?;
     println!("Generated src/keywords.c and src/scanner.c");
 
     println!("Generating grammar.js");
-    generate_grammar_js(&keywords, &external_tokens, path_str(&tree_sitter_root)?)?;
+    generate_grammar_js(
+        &template_dir,
+        &keywords,
+        &external_tokens,
+        path_str(&tree_sitter_root)?,
+    )?;
     println!("Generated grammar.js");
 
     let queries_dir = tree_sitter_root.join("queries");
@@ -153,8 +250,10 @@ fn main() -> Result<()> {
     generate_highlights(&keywords, &rule_tokens, path_str(&highlights_path)?)?;
     println!("Generated {}", highlights_path.display());
 
-    println!("Generating Zed themes");
-    generate_themes(&extension_path, &extension_root.join("themes"))?;
+    if let Some(zed_root) = &zed_root {
+        println!("Generating Zed themes");
+        generate_themes(&extension_path, &zed_root.join("themes"))?;
+    }
 
     println!("Generating language data");
     let data_dir = tree_sitter_root.join("data");
@@ -169,8 +268,10 @@ fn main() -> Result<()> {
     let node_types_path = tree_sitter_root.join("src/node-types.json");
     generate_structural_queries(path_str(&node_types_path)?, path_str(&queries_dir)?)?;
 
-    println!("Generating Zed language files");
-    zed_language::generate(&extension_root, &tree_sitter_root.join("queries"))?;
+    if let Some(zed_root) = &zed_root {
+        println!("Generating Zed language files");
+        zed_language::generate(zed_root, &tree_sitter_root.join("queries"))?;
+    }
 
     println!("Building the parser library");
     let lib_path = run_tree_sitter_build(tree_sitter_root_str)?;
@@ -194,6 +295,59 @@ fn main() -> Result<()> {
 
     println!("Generation and validation completed");
 
+    Ok(())
+}
+
+/// Reads the keyword sets that `write_keywords_json` wrote. The TextMate
+/// scope captures are not in the file, so the result cannot render
+/// `queries/highlights.scm`.
+fn keywords_from_data(path: &Path) -> Result<Keywords> {
+    #[derive(Deserialize)]
+    struct Entry {
+        keyword: String,
+    }
+    #[derive(Deserialize)]
+    struct Data {
+        control: Vec<Entry>,
+        operator: Vec<Entry>,
+        object: Vec<Entry>,
+        #[serde(rename = "type")]
+        types: Vec<Entry>,
+        metadata: Vec<Entry>,
+        property: Vec<Entry>,
+    }
+    let text =
+        fs::read_to_string(path).with_context(|| format!("Failed to read {}", path.display()))?;
+    let data: Data = serde_json::from_str(&text)
+        .with_context(|| format!("Failed to parse {}", path.display()))?;
+    let set = |entries: Vec<Entry>| entries.into_iter().map(|e| e.keyword).collect();
+    Ok(Keywords {
+        control: set(data.control),
+        operator_words: set(data.operator),
+        objects: set(data.object),
+        types: set(data.types),
+        metadata: set(data.metadata),
+        properties: set(data.property),
+        scope_captures: BTreeMap::new(),
+    })
+}
+
+fn generate_sources_from_data(root: &Path) -> Result<()> {
+    let keywords = keywords_from_data(&root.join("data/keywords.json"))?;
+    let external_tokens = build_external_tokens(&keywords)?;
+    let template_dir = root.join(TEMPLATE_DIR);
+    let src_dir = root.join("src");
+    fs::create_dir_all(&src_dir)?;
+    generate_keywords_c(&keywords, path_str(&src_dir)?)?;
+    generate_scanner_c(&template_dir, &external_tokens, path_str(&src_dir)?)?;
+    generate_grammar_js(&template_dir, &keywords, &external_tokens, path_str(root)?)?;
+    println!("Generated grammar.js, src/keywords.c and src/scanner.c");
+
+    run_tree_sitter_generate(path_str(root)?)?;
+    let node_types_path = root.join("src/node-types.json");
+    let queries_dir = root.join("queries");
+    generate_structural_queries(path_str(&node_types_path)?, path_str(&queries_dir)?)?;
+    println!("Generated the parser and the structural queries");
     Ok(())
 }
 
@@ -457,15 +611,22 @@ fn build_external_tokens(keywords: &Keywords) -> Result<Vec<ExternalTokenSpec>> 
     out.push(token_spec("doc_comment_name", "DOC_COMMENT_NAME"));
     out.push(token_spec("doc_comment_attribute", "DOC_COMMENT_ATTRIBUTE"));
     out.push(token_spec("_doc_comment_equals", "DOC_COMMENT_EQUALS"));
-    out.push(token_spec(
-        "_doc_comment_quote_open",
-        "DOC_COMMENT_QUOTE_OPEN",
-    ));
-    out.push(token_spec("doc_comment_value", "DOC_COMMENT_VALUE"));
-    out.push(token_spec(
-        "_doc_comment_quote_close",
-        "DOC_COMMENT_QUOTE_CLOSE",
-    ));
+    // One opening quote, value and closing quote per quote style, so the
+    // parser state knows which quote closes the value.
+    for (style, upper) in [("double", "DOUBLE"), ("single", "SINGLE")] {
+        out.push(token_spec(
+            format!("_doc_comment_quote_open_{style}"),
+            format!("DOC_COMMENT_QUOTE_OPEN_{upper}"),
+        ));
+        out.push(token_spec(
+            format!("_doc_comment_value_{style}"),
+            format!("DOC_COMMENT_VALUE_{upper}"),
+        ));
+        out.push(token_spec(
+            format!("_doc_comment_quote_close_{style}"),
+            format!("DOC_COMMENT_QUOTE_CLOSE_{upper}"),
+        ));
+    }
     out.push(token_spec("_doc_comment_close", "DOC_COMMENT_CLOSE"));
 
     Ok(out)
@@ -608,29 +769,42 @@ fn find_al_extension() -> Result<PathBuf> {
         PathBuf::from(&home).join(".vscode/extensions"),
     ];
 
-    for search_path in search_paths {
+    let mut candidates = Vec::new();
+    for search_path in &search_paths {
         if !search_path.exists() {
             continue;
         }
-
-        {
-            let entries = fs::read_dir(&search_path)
-                .with_context(|| format!("Failed to read {}", search_path.display()))?;
-            let mut al_extensions: Vec<_> = entries
-                .collect::<std::io::Result<Vec<_>>>()?
-                .into_iter()
-                .map(|e| e.path())
-                .filter_map(|path| al_extension_version_key(&path).map(|version| (version, path)))
-                .collect();
-
-            al_extensions.sort_by(|a, b| a.0.cmp(&b.0));
-            if let Some((_, latest)) = al_extensions.last() {
-                return Ok(latest.to_path_buf());
-            }
+        let entries = fs::read_dir(search_path)
+            .with_context(|| format!("Failed to read {}", search_path.display()))?;
+        for entry in entries {
+            candidates.push(entry?.path());
         }
     }
 
-    anyhow::bail!("AL extension not found")
+    let selected = newest_al_extension(candidates).context(
+        "AL extension not found under ~/.cursor/extensions or ~/.vscode/extensions; \
+         set AL_EXTENSION_PATH",
+    )?;
+    println!(
+        "Selected the newest AL extension of {}: {}",
+        search_paths
+            .iter()
+            .map(|path| path.display().to_string())
+            .collect::<Vec<_>>()
+            .join(" and "),
+        selected.display()
+    );
+    Ok(selected)
+}
+
+/// The AL extension with the highest version among `candidates`, from every
+/// search folder together.
+fn newest_al_extension(candidates: impl IntoIterator<Item = PathBuf>) -> Option<PathBuf> {
+    candidates
+        .into_iter()
+        .filter_map(|path| al_extension_version_key(&path).map(|version| (version, path)))
+        .max_by(|a, b| a.0.cmp(&b.0))
+        .map(|(_, path)| path)
 }
 
 fn configured_extension_path(path: PathBuf) -> Result<PathBuf> {
@@ -1252,12 +1426,11 @@ fn c_escape(s: &str) -> String {
 }
 
 fn generate_scanner_c(
-    _keywords: &Keywords,
+    template_dir: &Path,
     external_tokens: &[ExternalTokenSpec],
     out_dir: &str,
 ) -> Result<()> {
-    let template_dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tools/al-gen/templates");
-    let template = fs::read_to_string(format!("{}/scanner.c.template", template_dir))?;
+    let template = fs::read_to_string(template_dir.join("scanner.c.template"))?;
 
     let token_enum = gen_scanner_token_enum_fragment(external_tokens);
     let fastpath = gen_scanner_valid_symbols_fastpath_fragment(external_tokens);
@@ -1280,12 +1453,12 @@ fn generate_scanner_c(
 }
 
 fn generate_grammar_js(
+    template_dir: &Path,
     keywords: &Keywords,
     external_tokens: &[ExternalTokenSpec],
     root: &str,
 ) -> Result<()> {
-    let template_dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tools/al-gen/templates");
-    let template = fs::read_to_string(format!("{}/grammar.js.template", template_dir))?;
+    let template = fs::read_to_string(template_dir.join("grammar.js.template"))?;
     let externals = gen_grammar_externals_fragment(external_tokens);
     let objects = gen_choice_fragment(&keywords.objects, &[])?;
     let types_excluding_option = gen_choice_fragment(&keywords.types, &["option"])?;
@@ -2062,6 +2235,11 @@ struct RepoConfig {
     enabled: bool,
     #[serde(default)]
     description: Option<String>,
+    /// Files, relative to the repository root, that fail to parse when every
+    /// preprocessor symbol is defined. The second parse of the corpus must
+    /// fail on exactly these files.
+    #[serde(default)]
+    failures_with_all_symbols: Vec<String>,
 }
 
 fn run_repo_tests(parser_lib: &Path, scope_name: &str, root: &str) -> Result<()> {
@@ -2126,6 +2304,18 @@ fn run_repo_tests(parser_lib: &Path, scope_name: &str, root: &str) -> Result<()>
         total_ok += ok;
         total_failed += failed;
 
+        // Code under `#if SYMBOL` is inactive in the first parse. This parse
+        // makes every symbol that the file does not `#undef` true, so that
+        // code is parsed as well.
+        let with_symbols = parse_paths_with_tree_sitter_env(
+            parser_lib,
+            scope_name,
+            &paths_file_abs,
+            root,
+            &[("AL_TS_UNKNOWN_TRUE", "1")],
+        )?;
+        check_failures_with_all_symbols(&repo, &repo_dir_abs, &with_symbols)?;
+
         let pct = (ok as f64) * 100.0 / (files.len() as f64);
         println!("   Total files:  {}", files.len());
         println!("   Parsed OK:    {} ({:.2}%)", ok, pct);
@@ -2154,6 +2344,39 @@ fn run_repo_tests(parser_lib: &Path, scope_name: &str, root: &str) -> Result<()>
         );
     }
 
+    Ok(())
+}
+
+fn check_failures_with_all_symbols(
+    repo: &RepoConfig,
+    repo_dir: &Path,
+    summaries: &[FileParseSummary],
+) -> Result<()> {
+    let failed: BTreeSet<String> = summaries
+        .iter()
+        .filter(|s| !s.successful)
+        .map(|s| {
+            Path::new(&s.file)
+                .strip_prefix(repo_dir)
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_else(|_| s.file.clone())
+        })
+        .collect();
+    let expected: BTreeSet<String> = repo.failures_with_all_symbols.iter().cloned().collect();
+    println!(
+        "   With every preprocessor symbol defined: {} of {} files fail to parse",
+        failed.len(),
+        summaries.len()
+    );
+    let new: Vec<_> = failed.difference(&expected).collect();
+    let gone: Vec<_> = expected.difference(&failed).collect();
+    if !new.is_empty() || !gone.is_empty() {
+        anyhow::bail!(
+            "{}: with every preprocessor symbol defined, these files fail and are not listed \
+             in failures_with_all_symbols: {new:?}; these listed files now parse: {gone:?}",
+            repo.name
+        );
+    }
     Ok(())
 }
 
@@ -2445,8 +2668,21 @@ fn parse_paths_with_tree_sitter_detailed(
     paths_file: &Path,
     root: &str,
 ) -> Result<Vec<FileParseSummary>> {
+    parse_paths_with_tree_sitter_env(parser_lib, scope_name, paths_file, root, &[])
+}
+
+/// Parses the listed files with `env` set for the tree-sitter process, which
+/// loads the scanner in that process.
+fn parse_paths_with_tree_sitter_env(
+    parser_lib: &Path,
+    scope_name: &str,
+    paths_file: &Path,
+    root: &str,
+    env: &[(&str, &str)],
+) -> Result<Vec<FileParseSummary>> {
     let output = Command::new("tree-sitter")
         .current_dir(root)
+        .envs(env.iter().copied())
         .arg("parse")
         .arg("--quiet")
         .arg("--json-summary")
@@ -3454,6 +3690,174 @@ fn dim_color(hex: &str, factor: f64) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn summary(file: &str, successful: bool) -> FileParseSummary {
+        FileParseSummary {
+            file: file.to_string(),
+            successful,
+        }
+    }
+
+    #[test]
+    fn failures_with_all_symbols_must_match_the_list_exactly() {
+        let repo = RepoConfig {
+            name: "Repo".into(),
+            url: String::new(),
+            revision: String::new(),
+            expected_files: 3,
+            enabled: true,
+            description: None,
+            failures_with_all_symbols: vec!["src/Listed.al".into()],
+        };
+        let dir = Path::new("/corpus/Repo");
+        let listed = summary("/corpus/Repo/src/Listed.al", false);
+        let ok = summary("/corpus/Repo/src/Ok.al", true);
+        assert!(check_failures_with_all_symbols(&repo, dir, &[listed.clone(), ok.clone()]).is_ok());
+
+        let new = summary("/corpus/Repo/src/New.al", false);
+        assert!(check_failures_with_all_symbols(&repo, dir, &[listed, ok.clone(), new]).is_err());
+
+        let fixed = summary("/corpus/Repo/src/Listed.al", true);
+        assert!(check_failures_with_all_symbols(&repo, dir, &[fixed, ok]).is_err());
+    }
+
+    /// A new empty folder under the system temp folder.
+    fn temp_folder(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("al-gen-{}-{name}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn files_under(dir: &Path) -> Vec<String> {
+        let mut files: Vec<String> = walkdir::WalkDir::new(dir)
+            .into_iter()
+            .filter_map(|entry| entry.ok())
+            .filter(|entry| entry.file_type().is_file())
+            .map(|entry| {
+                entry
+                    .path()
+                    .strip_prefix(dir)
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        files.sort();
+        files
+    }
+
+    #[test]
+    fn newest_al_extension_ranks_every_search_folder() {
+        let cursor = PathBuf::from("/u/.cursor/extensions/ms-dynamics-smb.al-17.0.2273547");
+        let vscode = PathBuf::from("/u/.vscode/extensions/ms-dynamics-smb.al-18.0.2819426");
+        let other = PathBuf::from("/u/.vscode/extensions/other.extension-99.0.0");
+        assert_eq!(
+            newest_al_extension([cursor.clone(), vscode.clone(), other.clone()]),
+            Some(vscode.clone())
+        );
+        assert_eq!(
+            newest_al_extension([vscode.clone(), other, cursor]),
+            Some(vscode)
+        );
+        assert_eq!(newest_al_extension(Vec::new()), None);
+    }
+
+    /// A standalone checkout whose parent folder has a `languages/al` of its
+    /// own is not the Zed extension, and nothing is written there.
+    #[test]
+    fn zed_assets_need_the_extension_or_an_explicit_folder() {
+        let parent = temp_folder("unrelated-parent");
+        fs::create_dir_all(parent.join("languages/al")).unwrap();
+        fs::write(parent.join("languages/al/keep.txt"), "theirs").unwrap();
+
+        let error = zed_asset_root(None, &parent).unwrap_err().to_string();
+        assert!(error.contains("--zed-root"), "{error}");
+        assert!(error.contains("--no-zed-assets"), "{error}");
+        assert_eq!(files_under(&parent), ["languages/al/keep.txt"]);
+        assert_eq!(
+            fs::read_to_string(parent.join("languages/al/keep.txt")).unwrap(),
+            "theirs"
+        );
+
+        fs::write(
+            parent.join("extension.toml"),
+            "[grammars.al]\nrev = \"x\"\n",
+        )
+        .unwrap();
+        assert_eq!(zed_asset_root(None, &parent).unwrap(), parent);
+
+        let explicit = temp_folder("explicit-zed-root");
+        assert_eq!(
+            zed_asset_root(Some(&explicit), Path::new("/nonexistent")).unwrap(),
+            explicit
+        );
+        assert!(zed_asset_root(Some(&parent.join("missing")), &parent).is_err());
+
+        fs::remove_dir_all(&parent).unwrap();
+        fs::remove_dir_all(&explicit).unwrap();
+    }
+
+    /// The language folder is checked for files the generator does not own
+    /// before anything is copied into it.
+    #[test]
+    fn zed_language_generation_writes_nothing_into_a_folder_it_does_not_own() {
+        let parent = temp_folder("foreign-language-dir");
+        fs::create_dir_all(parent.join("languages/al")).unwrap();
+        fs::write(parent.join("languages/al/keep.txt"), "theirs").unwrap();
+        let queries = Path::new(env!("CARGO_MANIFEST_DIR")).join("../queries");
+
+        assert!(zed_language::generate(&parent, &queries).is_err());
+        assert_eq!(files_under(&parent), ["languages/al/keep.txt"]);
+        fs::remove_dir_all(&parent).unwrap();
+    }
+
+    #[test]
+    fn zed_options_are_checked() {
+        assert!(parse_options_from(arguments(&["--zed-root", "/x", "--no-zed-assets"])).is_err());
+        assert!(parse_options_from(arguments(&["--sources-only", "--no-zed-assets"])).is_err());
+        assert!(
+            parse_options_from(arguments(&["--zed-language-only", "--no-zed-assets"])).is_err()
+        );
+        let options = parse_options_from(arguments(&["--no-zed-assets"])).unwrap();
+        assert!(options.no_zed_assets);
+        let options =
+            parse_options_from(arguments(&["--zed-language-only", "--zed-root", "/x"])).unwrap();
+        assert_eq!(options.zed_root, Some(PathBuf::from("/x")));
+    }
+
+    fn arguments(list: &[&str]) -> Vec<String> {
+        list.iter().map(|a| a.to_string()).collect()
+    }
+
+    #[test]
+    fn sources_only_takes_a_root_directory() {
+        let options =
+            parse_options_from(arguments(&["--sources-only", "--root", "/tmp/copy"])).unwrap();
+        assert!(options.sources_only);
+        assert_eq!(options.root, Some(PathBuf::from("/tmp/copy")));
+    }
+
+    #[test]
+    fn root_is_refused_without_sources_only() {
+        assert!(parse_options_from(arguments(&["--root", "/tmp/copy"])).is_err());
+        assert!(parse_options_from(arguments(&["--sources-only", "--root"])).is_err());
+        assert!(parse_options_from(arguments(&["--sources-only", "--test"])).is_err());
+    }
+
+    /// The scanner, the keyword tables and the grammar render from
+    /// `data/keywords.json` alone, which is what the drift check relies on.
+    #[test]
+    fn keywords_from_data_reads_every_category() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let keywords = keywords_from_data(&root.join("data/keywords.json")).unwrap();
+        assert!(keywords.control.contains("begin"));
+        assert!(keywords.operator_words.contains("div"));
+        assert!(keywords.objects.contains("codeunit"));
+        assert!(keywords.types.contains("integer"));
+        assert!(keywords.metadata.contains("fields"));
+        assert!(keywords.properties.contains("ascending"));
+    }
 
     #[test]
     fn project_roots_are_derived_from_the_manifest_directory() {

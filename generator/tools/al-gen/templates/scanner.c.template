@@ -43,7 +43,7 @@ typedef enum {
 
 // In-source #define/#undef overrides. Bounded so the serialized scanner state
 // always fits TREE_SITTER_SERIALIZATION_BUFFER_SIZE:
-//   1 + MAX_IF_DEPTH + 1 + 1 + MAX_SOURCE_DEFINES * (2 + MAX_SOURCE_DEFINE_LEN)
+//   1 + MAX_IF_DEPTH + 4 + 1 + MAX_SOURCE_DEFINES * (2 + MAX_SOURCE_DEFINE_LEN)
 #define MAX_SOURCE_DEFINES 24
 #define MAX_SOURCE_DEFINE_LEN 31
 
@@ -62,7 +62,7 @@ typedef struct {
 // Fails to compile if the bounds above could ever overflow the serialization
 // buffer. tree-sitter aborts the parse when serialize() writes past it.
 typedef char al_serialized_state_fits[
-    (1 + MAX_IF_DEPTH + 1 + 1 + MAX_SOURCE_DEFINES * (2 + MAX_SOURCE_DEFINE_LEN))
+    (1 + MAX_IF_DEPTH + 4 + 1 + MAX_SOURCE_DEFINES * (2 + MAX_SOURCE_DEFINE_LEN))
             <= TREE_SITTER_SERIALIZATION_BUFFER_SIZE
         ? 1
         : -1];
@@ -72,8 +72,9 @@ typedef struct {
   IfFrame if_stack[MAX_IF_DEPTH];
   // #if levels nested past MAX_IF_DEPTH. They are counted, not tracked: their
   // bodies keep the active state of the deepest tracked level, and their
-  // #elif, #else and #endif do not touch the tracked frames.
-  uint8_t if_overflow;
+  // #elif, #else and #endif do not touch the tracked frames. A source holds
+  // fewer than 2^32 bytes, so 32 bits count every level it can open.
+  uint32_t if_overflow;
 
   bool default_unknown_true;
 
@@ -202,19 +203,31 @@ static void scanner_set_source_define(Scanner *scanner, const char *ident, int l
   entry->defined = defined;
 }
 
-static bool scanner_is_defined(const Scanner *scanner, const char *ident, int len) {
-  if (!scanner || !ident || len <= 0) return false;
+typedef enum {
+  SYMBOL_ABSENT,
+  SYMBOL_DEFINED,
+  SYMBOL_UNDEFINED,
+} SymbolState;
+
+// `#undef X` gives SYMBOL_UNDEFINED, which is false whatever the setting for
+// unknown symbols. Only SYMBOL_ABSENT takes that setting.
+static SymbolState scanner_symbol_state(const Scanner *scanner, const char *ident, int len) {
+  if (!scanner || !ident || len <= 0) return SYMBOL_ABSENT;
 
   // An in-source #define/#undef wins over the project symbols.
   const SourceDefine *entry = scanner_find_source_define(scanner, ident, len);
-  if (entry) return entry->defined;
+  if (entry) return entry->defined ? SYMBOL_DEFINED : SYMBOL_UNDEFINED;
 
   for (uint16_t i = 0; i < scanner->defines_len; i++) {
     const char *d = scanner->defines[i];
     if (!d) continue;
-    if ((int)al_strlen(d) == len && strncmp(d, ident, (size_t)len) == 0) return true;
+    if ((int)al_strlen(d) == len && strncmp(d, ident, (size_t)len) == 0) return SYMBOL_DEFINED;
   }
-  return false;
+  return SYMBOL_ABSENT;
+}
+
+static bool scanner_is_defined(const Scanner *scanner, const char *ident, int len) {
+  return scanner_symbol_state(scanner, ident, len) == SYMBOL_DEFINED;
 }
 
 static void expr_skip_ws(const char **p) {
@@ -313,11 +326,12 @@ static bool expr_parse_primary(Scanner *scanner, const char **p, bool *out_value
       *out_value = false;
       return true;
     }
-    if (scanner_is_defined(scanner, id, id_len)) {
-      *out_value = true;
-      return true;
+    SymbolState state = scanner_symbol_state(scanner, id, id_len);
+    if (state == SYMBOL_ABSENT) {
+      *out_value = scanner ? scanner->default_unknown_true : true;
+    } else {
+      *out_value = state == SYMBOL_DEFINED;
     }
-    *out_value = scanner ? scanner->default_unknown_true : true;
     return true;
   }
 
@@ -393,6 +407,12 @@ static bool eval_pp_expr(Scanner *scanner, const char *expr) {
   return v;
 }
 
+// A line ends at LF, at CR (alone or before LF) and at the end of the input.
+// Line tokens stop before the line end, so their text never holds it.
+static bool al_at_line_end(TSLexer *lexer) {
+  return lexer->lookahead == '\n' || lexer->lookahead == '\r' || lexer->eof(lexer);
+}
+
 static bool scanner_scan_directive(Scanner *scanner, TSLexer *lexer, const bool *valid_symbols) {
   if (!valid_symbols[DIRECTIVE]) return false;
 
@@ -430,9 +450,12 @@ static bool scanner_scan_directive(Scanner *scanner, TSLexer *lexer, const bool 
 
   char expr[512];
   int expr_len = 0;
-  while (lexer->lookahead != 0 && lexer->lookahead != '\n') {
+  while (!al_at_line_end(lexer)) {
     if (expr_len < (int)sizeof(expr) - 1) {
-      expr[expr_len++] = (char)al_tolower((unsigned char)lexer->lookahead);
+      // A character outside ASCII becomes a byte that no identifier holds, so
+      // it cannot alias an ASCII letter by truncation.
+      int32_t c = lexer->lookahead;
+      expr[expr_len++] = c < 0x80 ? (char)al_tolower(c) : (char)0x01;
     }
     lexer->advance(lexer, false);
   }
@@ -448,7 +471,7 @@ static bool scanner_scan_directive(Scanner *scanner, TSLexer *lexer, const bool 
       frame.this_active = active_outer && cond;
       frame.branch_taken = frame.this_active;
       scanner->if_stack[scanner->if_depth++] = frame;
-    } else if (scanner && scanner->if_overflow < UINT8_MAX) {
+    } else if (scanner && scanner->if_overflow < UINT32_MAX) {
       scanner->if_overflow++;
     }
   } else if (strcmp(kw, "elif") == 0) {
@@ -502,7 +525,7 @@ static bool scanner_scan_inactive_code(Scanner *scanner, TSLexer *lexer, const b
 
   // Stop before the next directive line.
   bool consumed = false;
-  while (lexer->lookahead != 0 && lexer->lookahead != '\n') {
+  while (!al_at_line_end(lexer)) {
     lexer->advance(lexer, false);
     consumed = true;
   }
@@ -546,7 +569,9 @@ unsigned tree_sitter_al_external_scanner_serialize(void *payload, char *buffer) 
     if (scanner->if_stack[i].this_active)   bits |= 0x04;
     buffer[size++] = (char)bits;
   }
-  buffer[size++] = (char)scanner->if_overflow;
+  for (unsigned shift = 0; shift < 32; shift += 8) {
+    buffer[size++] = (char)((scanner->if_overflow >> shift) & 0xFF);
+  }
 
   // In-source defines must survive GLR forks and incremental re-lexing, so they
   // are part of the serialized state rather than payload-only scratch.
@@ -590,8 +615,12 @@ void tree_sitter_al_external_scanner_deserialize(void *payload, const char *buff
   }
 
   unsigned offset = 1u + depth;
-  if (offset >= length) return;
-  scanner->if_overflow = (uint8_t)buffer[offset++];
+  if (offset + 4u > length) return;
+  uint32_t overflow = 0;
+  for (unsigned shift = 0; shift < 32; shift += 8) {
+    overflow |= (uint32_t)(uint8_t)buffer[offset++] << shift;
+  }
+  scanner->if_overflow = overflow;
   if (offset >= length) return;
   uint8_t count = (uint8_t)buffer[offset++];
   for (uint8_t i = 0; i < count && i < MAX_SOURCE_DEFINES; i++) {
@@ -648,8 +677,10 @@ static int32_t al_peek_significant(TSLexer *lexer) {
   return lexer->lookahead;
 }
 
+// The same characters as the `identifier` rule of grammar.js:
+// [A-Za-z_\u0080-\uFFFF] to start, digits as well after that.
 static bool al_is_word_start(int32_t c) {
-  return c == '_' || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c >= 0x80;
+  return c == '_' || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= 0x80 && c <= 0xFFFF);
 }
 
 static bool al_is_word_char(int32_t c) {
@@ -661,7 +692,7 @@ static bool al_skip_name(TSLexer *lexer) {
   if (lexer->lookahead == '"') {
     lexer->advance(lexer, false);
     for (;;) {
-      if (lexer->lookahead == 0 || lexer->lookahead == '\n') return false;
+      if (lexer->lookahead == 0 || lexer->lookahead == '\n' || lexer->lookahead == '\r') return false;
       if (lexer->lookahead == '"') {
         lexer->advance(lexer, false);
         // A doubled quote is an escape, so the name continues.
@@ -764,15 +795,19 @@ static bool scanner_scan_doc_comment(TSLexer *lexer, const bool *valid_symbols, 
   if (!valid_symbols[DOC_COMMENT_END] || valid_symbols[KW_BEGIN]) return false;
   *inside = true;
 
-  if (valid_symbols[DOC_COMMENT_VALUE] && lexer->lookahead != '"' && lexer->lookahead != '\'' &&
-      lexer->lookahead != '\n' && lexer->lookahead != '\r' && !lexer->eof(lexer)) {
-    while (lexer->lookahead != '"' && lexer->lookahead != '\'' && lexer->lookahead != '\n' &&
-           lexer->lookahead != '\r' && !lexer->eof(lexer)) {
-      lexer->advance(lexer, false);
+  // A value runs to the quote that opened it, which the parser state names,
+  // or to the line end. The other quote is part of the value.
+  if (valid_symbols[DOC_COMMENT_VALUE_DOUBLE] || valid_symbols[DOC_COMMENT_VALUE_SINGLE]) {
+    bool is_double = valid_symbols[DOC_COMMENT_VALUE_DOUBLE];
+    int32_t quote = is_double ? '"' : '\'';
+    if (lexer->lookahead != quote && !al_at_line_end(lexer)) {
+      while (lexer->lookahead != quote && !al_at_line_end(lexer)) {
+        lexer->advance(lexer, false);
+      }
+      lexer->mark_end(lexer);
+      lexer->result_symbol = is_double ? DOC_COMMENT_VALUE_DOUBLE : DOC_COMMENT_VALUE_SINGLE;
+      return true;
     }
-    lexer->mark_end(lexer);
-    lexer->result_symbol = DOC_COMMENT_VALUE;
-    return true;
   }
 
   // Outside a tag, spaces belong to the text that follows them, as in
@@ -798,12 +833,22 @@ static bool scanner_scan_doc_comment(TSLexer *lexer, const bool *valid_symbols, 
     lexer->result_symbol = DOC_COMMENT_END;
     return true;
   }
-  if ((c == '"' || c == '\'') &&
-      (valid_symbols[DOC_COMMENT_QUOTE_CLOSE] || valid_symbols[DOC_COMMENT_QUOTE_OPEN])) {
+  if (c == '"' &&
+      (valid_symbols[DOC_COMMENT_QUOTE_CLOSE_DOUBLE] || valid_symbols[DOC_COMMENT_QUOTE_OPEN_DOUBLE])) {
     lexer->advance(lexer, false);
     lexer->mark_end(lexer);
-    lexer->result_symbol =
-        valid_symbols[DOC_COMMENT_QUOTE_CLOSE] ? DOC_COMMENT_QUOTE_CLOSE : DOC_COMMENT_QUOTE_OPEN;
+    lexer->result_symbol = valid_symbols[DOC_COMMENT_QUOTE_CLOSE_DOUBLE]
+                               ? DOC_COMMENT_QUOTE_CLOSE_DOUBLE
+                               : DOC_COMMENT_QUOTE_OPEN_DOUBLE;
+    return true;
+  }
+  if (c == '\'' &&
+      (valid_symbols[DOC_COMMENT_QUOTE_CLOSE_SINGLE] || valid_symbols[DOC_COMMENT_QUOTE_OPEN_SINGLE])) {
+    lexer->advance(lexer, false);
+    lexer->mark_end(lexer);
+    lexer->result_symbol = valid_symbols[DOC_COMMENT_QUOTE_CLOSE_SINGLE]
+                               ? DOC_COMMENT_QUOTE_CLOSE_SINGLE
+                               : DOC_COMMENT_QUOTE_OPEN_SINGLE;
     return true;
   }
   if (c == '=' && valid_symbols[DOC_COMMENT_EQUALS]) {
@@ -893,6 +938,9 @@ static bool scan_word(TSLexer *lexer, char *out, int out_cap) {
     break;
   }
   out[len] = '\0';
+  // `Textänderung` or a name longer than `out` is one identifier, which the
+  // grammar's own lexer reads. A keyword ends only where the identifier does.
+  if (al_is_word_char(lexer->lookahead)) return false;
   lexer->mark_end(lexer);
   return true;
 }

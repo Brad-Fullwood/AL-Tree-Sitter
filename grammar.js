@@ -207,9 +207,12 @@ module.exports = grammar({
     $.doc_comment_name,
     $.doc_comment_attribute,
     $._doc_comment_equals,
-    $._doc_comment_quote_open,
-    $.doc_comment_value,
-    $._doc_comment_quote_close,
+    $._doc_comment_quote_open_double,
+    $._doc_comment_value_double,
+    $._doc_comment_quote_close_double,
+    $._doc_comment_quote_open_single,
+    $._doc_comment_value_single,
+    $._doc_comment_quote_close_single,
     $._doc_comment_close,
 
   ],
@@ -1251,10 +1254,19 @@ module.exports = grammar({
       $.doc_comment_attribute,
       seq(
         alias($._doc_comment_equals, $.doc_comment_delimiter),
-        optional(seq(
-          alias($._doc_comment_quote_open, $.doc_comment_quote),
-          optional($.doc_comment_value),
-          optional(alias($._doc_comment_quote_close, $.doc_comment_quote)),
+        // A value closes at the quote that opened it, so each quote style
+        // has its own tokens.
+        optional(choice(
+          seq(
+            alias($._doc_comment_quote_open_double, $.doc_comment_quote),
+            optional(alias($._doc_comment_value_double, $.doc_comment_value)),
+            optional(alias($._doc_comment_quote_close_double, $.doc_comment_quote)),
+          ),
+          seq(
+            alias($._doc_comment_quote_open_single, $.doc_comment_quote),
+            optional(alias($._doc_comment_value_single, $.doc_comment_value)),
+            optional(alias($._doc_comment_quote_close_single, $.doc_comment_quote)),
+          ),
         )),
       ),
     )),
