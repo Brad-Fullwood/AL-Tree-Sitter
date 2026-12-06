@@ -1283,4 +1283,104 @@ codeunit 50100 "Procedure Boundary"
             );
         }
     }
+
+    /// A directive line ends at LF, CRLF, a lone CR or the end of the input,
+    /// and the directive token does not include the line end.
+    #[test]
+    fn a_pragma_ends_at_every_line_end() {
+        for newline in ["\n", "\r\n", "\r"] {
+            let source = format!(
+                "#pragma warning disable AA0001{newline}codeunit 50100 T{newline}{{{newline}}}{newline}"
+            );
+            let tree = parse(&source);
+            let directive = find_kind(tree.root_node(), "directive").expect("directive");
+            assert_eq!(
+                &source[directive.byte_range()],
+                "#pragma warning disable AA0001",
+                "{newline:?}"
+            );
+            assert!(
+                find_kind(tree.root_node(), "object_declaration").is_some(),
+                "{newline:?}"
+            );
+        }
+    }
+
+    /// Every directive kind gives the same tree with LF, CRLF and lone CR
+    /// line ends, no directive holds its line end, and the object after the
+    /// directives is parsed.
+    #[test]
+    fn every_directive_kind_ends_at_every_line_end() {
+        let sources: &[&[&str]] = &[
+            &[
+                "#pragma warning disable AA0001",
+                "codeunit 50100 T",
+                "{",
+                "}",
+            ],
+            &["#define FLAG", "#undef FLAG", "codeunit 50100 T", "{", "}"],
+            &[
+                "codeunit 50100 T",
+                "{",
+                "    #region Helpers",
+                "    procedure P()",
+                "    begin",
+                "#if FLAG",
+                "        A();",
+                "#elif OTHER",
+                "        B();",
+                "#else",
+                "        C();",
+                "#endif",
+                "    end;",
+                "    #endregion",
+                "}",
+            ],
+        ];
+        for lines in sources {
+            let mut shapes = Vec::new();
+            for newline in ["\n", "\r\n", "\r"] {
+                let source = lines.join(newline) + newline;
+                let tree = parse(&source);
+                assert!(
+                    find_kind(tree.root_node(), "object_declaration").is_some(),
+                    "{source:?}"
+                );
+                let mut stack = vec![tree.root_node()];
+                while let Some(node) = stack.pop() {
+                    if matches!(node.kind(), "directive" | "inactive_code") {
+                        let text = &source[node.byte_range()];
+                        assert!(!text.contains(['\r', '\n']), "{text:?} in {source:?}");
+                    }
+                    let mut cursor = node.walk();
+                    stack.extend(node.children(&mut cursor));
+                }
+                shapes.push(tree.root_node().to_sexp());
+            }
+            assert_eq!(shapes[0], shapes[1], "{lines:?} with CRLF");
+            assert_eq!(shapes[0], shapes[2], "{lines:?} with a lone CR");
+        }
+    }
+
+    /// The region patterns of `folds.scm` match the directive text, which
+    /// holds no line end, so a bare `#endregion` closes the fold with any line
+    /// end.
+    #[test]
+    fn folds_query_pairs_regions_at_every_line_end() {
+        for newline in ["\n", "\r\n", "\r"] {
+            let source = [
+                "codeunit 50100 T",
+                "{",
+                "    #region Helpers",
+                "    #endregion",
+                "}",
+                "",
+            ]
+            .join(newline);
+            let starts = captured_texts(super::FOLDS_QUERY, "fold.region.start", &source);
+            let ends = captured_texts(super::FOLDS_QUERY, "fold.region.end", &source);
+            assert_eq!(starts, ["#region Helpers"], "{newline:?}");
+            assert_eq!(ends, ["#endregion"], "{newline:?}");
+        }
+    }
 }

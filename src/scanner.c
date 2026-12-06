@@ -613,6 +613,12 @@ static bool eval_pp_expr(Scanner *scanner, const char *expr) {
   return v;
 }
 
+// A line ends at LF, at CR (alone or before LF) and at the end of the input.
+// Line tokens stop before the line end, so their text never holds it.
+static bool al_at_line_end(TSLexer *lexer) {
+  return lexer->lookahead == '\n' || lexer->lookahead == '\r' || lexer->eof(lexer);
+}
+
 static bool scanner_scan_directive(Scanner *scanner, TSLexer *lexer, const bool *valid_symbols) {
   if (!valid_symbols[DIRECTIVE]) return false;
 
@@ -650,7 +656,7 @@ static bool scanner_scan_directive(Scanner *scanner, TSLexer *lexer, const bool 
 
   char expr[512];
   int expr_len = 0;
-  while (lexer->lookahead != 0 && lexer->lookahead != '\n') {
+  while (!al_at_line_end(lexer)) {
     if (expr_len < (int)sizeof(expr) - 1) {
       expr[expr_len++] = (char)al_tolower((unsigned char)lexer->lookahead);
     }
@@ -722,7 +728,7 @@ static bool scanner_scan_inactive_code(Scanner *scanner, TSLexer *lexer, const b
 
   // Stop before the next directive line.
   bool consumed = false;
-  while (lexer->lookahead != 0 && lexer->lookahead != '\n') {
+  while (!al_at_line_end(lexer)) {
     lexer->advance(lexer, false);
     consumed = true;
   }
@@ -887,7 +893,7 @@ static bool al_skip_name(TSLexer *lexer) {
   if (lexer->lookahead == '"') {
     lexer->advance(lexer, false);
     for (;;) {
-      if (lexer->lookahead == 0 || lexer->lookahead == '\n') return false;
+      if (lexer->lookahead == 0 || lexer->lookahead == '\n' || lexer->lookahead == '\r') return false;
       if (lexer->lookahead == '"') {
         lexer->advance(lexer, false);
         // A doubled quote is an escape, so the name continues.
