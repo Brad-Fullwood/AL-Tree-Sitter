@@ -28,6 +28,9 @@ jobs:
       - name: Install pinned tree-sitter CLI
         run: cargo install tree-sitter-cli --version "$(cat .tree-sitter-cli-version)" --locked
 
+      - name: Check generated sources against their inputs
+        run: tests/check_generated.sh
+
       - name: ShellCheck repository scripts
         run: |
           sudo apt-get update

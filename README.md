@@ -58,8 +58,8 @@ rewrite.
 The generator reads `syntaxes/alsyntax.tmlanguage` from the newest installed
 `ms-dynamics-smb.al-*` extension under either `~/.cursor/extensions` or
 `~/.vscode/extensions`. Set `AL_EXTENSION_PATH` to the unpacked root of a pinned
-extension to use that one instead, as CI and the parent repository's
-`--full-regenerate` check do. It updates:
+extension to use that one instead, as the parent repository's
+`--full-regenerate` check does. It updates:
 
 - `grammar.js` and the generated files under `src/`
 - queries under `queries/`
@@ -70,14 +70,25 @@ Edit the sources under `generator/tools/al-gen/templates/` rather than generated
 grammar, scanner, or query files. Run the generator and commit the corresponding
 generated changes.
 
-`queries/folds.scm`, `queries/locals.scm`, and `queries/textobjects.scm` are
-derived from `src/node-types.json` alone, so they can be refreshed after a
-grammar change without locating the AL extension:
+`grammar.js`, `src/scanner.c`, `src/keywords.c`, the parser files under `src/`,
+and the structural queries `queries/folds.scm`, `queries/locals.scm` and
+`queries/textobjects.scm` depend only on committed files: the templates,
+`data/keywords.json` and `grammar.js`. Regenerate them without the AL extension:
 
 ```sh
-tree-sitter generate
-cargo run --release --manifest-path generator/Cargo.toml -- --structural-queries-only
+cargo run --manifest-path generator/Cargo.toml -- --sources-only
 ```
+
+### Which check runs where
+
+- This repository's CI runs `tests/check_generated.sh`, which regenerates the
+  files above into a temporary copy with the pinned tree-sitter CLI and fails
+  when a committed file differs. `tests/run_repo_tests.sh` runs it as well.
+- The highlight query, the files under `data/` and the Zed language files need
+  Microsoft's AL extension. The parent project checks them against a pinned
+  extension with `scripts/check-release-hygiene.sh --full-regenerate` and its
+  manual `verify-generated-assets` workflow. This repository's CI does not read
+  the AL extension.
 
 `queries/brackets.scm`, `queries/indents.scm`, and `queries/outline.scm` are
 hand-maintained here and copied verbatim into the parent extension's

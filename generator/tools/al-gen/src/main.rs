@@ -15,6 +15,8 @@ const REPO_TEST_CONFIG: &str = "tests/test_repos.toml";
 const REPO_TEST_WORKDIR: &str = "tests/.repos";
 const FIXTURES_INVALID_DIR: &str = "tests/fixtures/invalid";
 const FIXTURES_VALID_DIR: &str = "tests/fixtures/valid";
+/// Templates of the generated grammar sources, relative to the grammar root.
+const TEMPLATE_DIR: &str = "generator/tools/al-gen/templates";
 /// Schema the generated `themes/bc-themes.json` declares, so an editor
 /// validates and completes the theme file.
 const ZED_THEME_SCHEMA: &str = "https://zed.dev/schema/themes/v0.2.0.json";
@@ -26,6 +28,10 @@ struct Options {
     zed_language_only: bool,
     structural_queries_only: bool,
     themes_only: bool,
+    sources_only: bool,
+    /// Grammar root that `--sources-only` reads and writes instead of this
+    /// checkout, so a check can regenerate into a copy.
+    root: Option<PathBuf>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -51,26 +57,40 @@ fn project_roots(manifest_dir: &Path) -> Result<ProjectRoots> {
 }
 
 fn parse_options() -> Result<Options> {
+    parse_options_from(std::env::args().skip(1))
+}
+
+fn parse_options_from(arguments: impl IntoIterator<Item = String>) -> Result<Options> {
     let mut options = Options::default();
-    for argument in std::env::args().skip(1) {
+    let mut arguments = arguments.into_iter();
+    while let Some(argument) = arguments.next() {
         match argument.as_str() {
             "--test" | "--tests" => options.repo_tests = true,
             "--repo-tests-only" => options.repo_tests_only = true,
             "--zed-language-only" => options.zed_language_only = true,
             "--structural-queries-only" => options.structural_queries_only = true,
             "--themes-only" => options.themes_only = true,
+            "--sources-only" => options.sources_only = true,
+            "--root" => {
+                let root = arguments.next().context("--root needs a directory")?;
+                options.root = Some(PathBuf::from(root));
+            }
             _ => anyhow::bail!("Unknown argument: {argument}"),
         }
     }
     let exclusive_modes = usize::from(options.repo_tests_only)
         + usize::from(options.zed_language_only)
         + usize::from(options.structural_queries_only)
-        + usize::from(options.themes_only);
+        + usize::from(options.themes_only)
+        + usize::from(options.sources_only);
     if exclusive_modes > 1 || (options.repo_tests && exclusive_modes > 0) {
         anyhow::bail!(
-            "--test, --repo-tests-only, --zed-language-only, --structural-queries-only and \
-             --themes-only are mutually exclusive"
+            "--test, --repo-tests-only, --zed-language-only, --structural-queries-only, \
+             --themes-only and --sources-only are mutually exclusive"
         );
+    }
+    if options.root.is_some() && !options.sources_only {
+        anyhow::bail!("--root is only valid with --sources-only");
     }
     Ok(options)
 }
@@ -88,6 +108,16 @@ fn main() -> Result<()> {
         run_fixture_tests(&parser_lib, "source.al", tree_sitter_root_str)?;
         run_repo_tests(&parser_lib, "source.al", tree_sitter_root_str)?;
         println!("Committed-parser fixture and repository validation completed");
+        return Ok(());
+    }
+
+    // Renders the scanner, keyword tables and grammar from the committed
+    // `data/keywords.json` and the templates, then the parser and the
+    // structural queries. It needs no AL extension, so CI can check that the
+    // committed outputs match their inputs.
+    if options.sources_only {
+        let root = options.root.unwrap_or(tree_sitter_root);
+        generate_sources_from_data(&root)?;
         return Ok(());
     }
 
@@ -135,12 +165,18 @@ fn main() -> Result<()> {
     let src_dir = tree_sitter_root.join("src");
     fs::create_dir_all(&src_dir)?;
 
+    let template_dir = tree_sitter_root.join(TEMPLATE_DIR);
     generate_keywords_c(&keywords, path_str(&src_dir)?)?;
-    generate_scanner_c(&keywords, &external_tokens, path_str(&src_dir)?)?;
+    generate_scanner_c(&template_dir, &external_tokens, path_str(&src_dir)?)?;
     println!("Generated src/keywords.c and src/scanner.c");
 
     println!("Generating grammar.js");
-    generate_grammar_js(&keywords, &external_tokens, path_str(&tree_sitter_root)?)?;
+    generate_grammar_js(
+        &template_dir,
+        &keywords,
+        &external_tokens,
+        path_str(&tree_sitter_root)?,
+    )?;
     println!("Generated grammar.js");
 
     let queries_dir = tree_sitter_root.join("queries");
@@ -194,6 +230,59 @@ fn main() -> Result<()> {
 
     println!("Generation and validation completed");
 
+    Ok(())
+}
+
+/// Reads the keyword sets that `write_keywords_json` wrote. The TextMate
+/// scope captures are not in the file, so the result cannot render
+/// `queries/highlights.scm`.
+fn keywords_from_data(path: &Path) -> Result<Keywords> {
+    #[derive(Deserialize)]
+    struct Entry {
+        keyword: String,
+    }
+    #[derive(Deserialize)]
+    struct Data {
+        control: Vec<Entry>,
+        operator: Vec<Entry>,
+        object: Vec<Entry>,
+        #[serde(rename = "type")]
+        types: Vec<Entry>,
+        metadata: Vec<Entry>,
+        property: Vec<Entry>,
+    }
+    let text =
+        fs::read_to_string(path).with_context(|| format!("Failed to read {}", path.display()))?;
+    let data: Data = serde_json::from_str(&text)
+        .with_context(|| format!("Failed to parse {}", path.display()))?;
+    let set = |entries: Vec<Entry>| entries.into_iter().map(|e| e.keyword).collect();
+    Ok(Keywords {
+        control: set(data.control),
+        operator_words: set(data.operator),
+        objects: set(data.object),
+        types: set(data.types),
+        metadata: set(data.metadata),
+        properties: set(data.property),
+        scope_captures: BTreeMap::new(),
+    })
+}
+
+fn generate_sources_from_data(root: &Path) -> Result<()> {
+    let keywords = keywords_from_data(&root.join("data/keywords.json"))?;
+    let external_tokens = build_external_tokens(&keywords)?;
+    let template_dir = root.join(TEMPLATE_DIR);
+    let src_dir = root.join("src");
+    fs::create_dir_all(&src_dir)?;
+    generate_keywords_c(&keywords, path_str(&src_dir)?)?;
+    generate_scanner_c(&template_dir, &external_tokens, path_str(&src_dir)?)?;
+    generate_grammar_js(&template_dir, &keywords, &external_tokens, path_str(root)?)?;
+    println!("Generated grammar.js, src/keywords.c and src/scanner.c");
+
+    run_tree_sitter_generate(path_str(root)?)?;
+    let node_types_path = root.join("src/node-types.json");
+    let queries_dir = root.join("queries");
+    generate_structural_queries(path_str(&node_types_path)?, path_str(&queries_dir)?)?;
+    println!("Generated the parser and the structural queries");
     Ok(())
 }
 
@@ -1252,12 +1341,11 @@ fn c_escape(s: &str) -> String {
 }
 
 fn generate_scanner_c(
-    _keywords: &Keywords,
+    template_dir: &Path,
     external_tokens: &[ExternalTokenSpec],
     out_dir: &str,
 ) -> Result<()> {
-    let template_dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tools/al-gen/templates");
-    let template = fs::read_to_string(format!("{}/scanner.c.template", template_dir))?;
+    let template = fs::read_to_string(template_dir.join("scanner.c.template"))?;
 
     let token_enum = gen_scanner_token_enum_fragment(external_tokens);
     let fastpath = gen_scanner_valid_symbols_fastpath_fragment(external_tokens);
@@ -1280,12 +1368,12 @@ fn generate_scanner_c(
 }
 
 fn generate_grammar_js(
+    template_dir: &Path,
     keywords: &Keywords,
     external_tokens: &[ExternalTokenSpec],
     root: &str,
 ) -> Result<()> {
-    let template_dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tools/al-gen/templates");
-    let template = fs::read_to_string(format!("{}/grammar.js.template", template_dir))?;
+    let template = fs::read_to_string(template_dir.join("grammar.js.template"))?;
     let externals = gen_grammar_externals_fragment(external_tokens);
     let objects = gen_choice_fragment(&keywords.objects, &[])?;
     let types_excluding_option = gen_choice_fragment(&keywords.types, &["option"])?;
@@ -3454,6 +3542,39 @@ fn dim_color(hex: &str, factor: f64) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn arguments(list: &[&str]) -> Vec<String> {
+        list.iter().map(|a| a.to_string()).collect()
+    }
+
+    #[test]
+    fn sources_only_takes_a_root_directory() {
+        let options =
+            parse_options_from(arguments(&["--sources-only", "--root", "/tmp/copy"])).unwrap();
+        assert!(options.sources_only);
+        assert_eq!(options.root, Some(PathBuf::from("/tmp/copy")));
+    }
+
+    #[test]
+    fn root_is_refused_without_sources_only() {
+        assert!(parse_options_from(arguments(&["--root", "/tmp/copy"])).is_err());
+        assert!(parse_options_from(arguments(&["--sources-only", "--root"])).is_err());
+        assert!(parse_options_from(arguments(&["--sources-only", "--test"])).is_err());
+    }
+
+    /// The scanner, the keyword tables and the grammar render from
+    /// `data/keywords.json` alone, which is what the drift check relies on.
+    #[test]
+    fn keywords_from_data_reads_every_category() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let keywords = keywords_from_data(&root.join("data/keywords.json")).unwrap();
+        assert!(keywords.control.contains("begin"));
+        assert!(keywords.operator_words.contains("div"));
+        assert!(keywords.objects.contains("codeunit"));
+        assert!(keywords.types.contains("integer"));
+        assert!(keywords.metadata.contains("fields"));
+        assert!(keywords.properties.contains("ascending"));
+    }
 
     #[test]
     fn project_roots_are_derived_from_the_manifest_directory() {
