@@ -102,6 +102,10 @@ pub mod data {
     pub const TOKEN_CLASSIFICATION: &str = include_str!("../../data/token_classification.json");
 }
 
+#[cfg(doctest)]
+#[doc = include_str!("../../README.md")]
+mod readme_doctests {}
+
 #[cfg(test)]
 mod corpus_queries;
 
@@ -1436,5 +1440,141 @@ codeunit 50100 "Procedure Boundary"
                 "{name} in {identifiers:?}"
             );
         }
+    }
+
+    /// The Wasm scanner has no project symbols, while the native parser passes
+    /// `app.json`'s `preprocessorSymbols`. Both views parse the same source
+    /// into different trees for `#if SYMBOL`.
+    #[test]
+    fn wasm_default_view_and_native_symbol_view_differ_for_if_symbol() {
+        let source = "codeunit 50100 T\n{\n#if FEATURE\n    procedure FeatureOnly()\n    begin\n    end;\n#endif\n    procedure Always()\n    begin\n    end;\n}\n";
+        let default_tree = parse(source);
+        let with_symbol_tree = super::with_preprocessor_symbols(&["FEATURE"], || parse(source));
+
+        let default_sexp = default_tree.root_node().to_sexp();
+        let with_symbol_sexp = with_symbol_tree.root_node().to_sexp();
+        assert!(
+            default_sexp.contains("inactive_code"),
+            "default/Wasm view should treat #if FEATURE as inactive: {default_sexp}"
+        );
+        assert_eq!(
+            default_sexp.matches("procedure_declaration").count(),
+            1,
+            "default/Wasm view sees only Always: {default_sexp}"
+        );
+        assert!(
+            !with_symbol_sexp.contains("inactive_code"),
+            "native symbol view should activate #if FEATURE: {with_symbol_sexp}"
+        );
+        assert_eq!(
+            with_symbol_sexp.matches("procedure_declaration").count(),
+            2,
+            "native symbol view sees FeatureOnly and Always: {with_symbol_sexp}"
+        );
+    }
+
+    /// Every fixture under `tests/fixtures/indent/` parses cleanly and receives
+    /// `@indent` captures on its braced section bodies, keys, enum values, case
+    /// arms, control statements, and `var` blocks.
+    #[test]
+    fn indent_query_captures_every_section_body_and_control_construct() {
+        use std::collections::BTreeSet;
+        use tree_sitter::{Query, QueryCursor, StreamingIterator};
+
+        let language: tree_sitter::Language = super::LANGUAGE.into();
+        let query = Query::new(&language, super::INDENTS_QUERY).expect("valid indents.scm");
+        let indent_idx = query
+            .capture_index_for_name("indent")
+            .expect("@indent capture");
+        let outdent_idx = query
+            .capture_index_for_name("outdent")
+            .expect("@outdent capture");
+        let start_idx = query
+            .capture_index_for_name("start")
+            .expect("@start capture");
+        let end_idx = query.capture_index_for_name("end").expect("@end capture");
+
+        let fixtures_dir =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/indent");
+        let mut seen_fixtures = 0usize;
+        let mut indent_kinds = BTreeSet::new();
+        let mut indent_parents = BTreeSet::new();
+        let mut has_if_else_outdent = false;
+        let mut has_case_else_start = false;
+        let mut has_end_capture = false;
+
+        let mut entries: Vec<_> = std::fs::read_dir(&fixtures_dir)
+            .expect("read tests/fixtures/indent")
+            .map(|e| e.unwrap().path())
+            .filter(|p| p.extension().is_some_and(|e| e == "al"))
+            .collect();
+        entries.sort();
+
+        for path in entries {
+            seen_fixtures += 1;
+            let source = std::fs::read_to_string(&path).unwrap();
+            let tree = parse(&source);
+            assert!(
+                !tree.root_node().has_error(),
+                "{} must parse cleanly: {}",
+                path.display(),
+                tree.root_node().to_sexp()
+            );
+            let mut cursor = QueryCursor::new();
+            let mut matches = cursor.matches(&query, tree.root_node(), source.as_bytes());
+            while let Some(m) = matches.next() {
+                for cap in m.captures {
+                    if cap.index == indent_idx {
+                        indent_kinds.insert(cap.node.kind().to_string());
+                        if let Some(parent) = cap.node.parent() {
+                            indent_parents.insert(parent.kind().to_string());
+                        }
+                    } else if cap.index == outdent_idx && cap.node.kind() == "kw_else" {
+                        has_if_else_outdent = true;
+                    } else if cap.index == start_idx && cap.node.kind() == "kw_else" {
+                        has_case_else_start = true;
+                    } else if cap.index == end_idx {
+                        has_end_capture = true;
+                    }
+                }
+            }
+        }
+
+        assert_eq!(seen_fixtures, 7, "expected 7 indent fixtures");
+        for expected_kind in [
+            "object_body",
+            "begin_end_block",
+            "case_statement",
+            "case_branch",
+            "repeat_statement",
+            "if_statement",
+            "while_statement",
+            "for_statement",
+            "foreach_statement",
+            "with_statement",
+            "asserterror_statement",
+            "var_section",
+            "object_var_section",
+        ] {
+            assert!(
+                indent_kinds.contains(expected_kind),
+                "missing @indent capture for {expected_kind}; got {indent_kinds:?}"
+            );
+        }
+        for expected_parent in [
+            "object_declaration",
+            "object_section",
+            "key_section",
+            "key_declaration",
+            "enum_value_declaration",
+        ] {
+            assert!(
+                indent_parents.contains(expected_parent),
+                "missing @indent object_body inside {expected_parent}; got {indent_parents:?}"
+            );
+        }
+        assert!(has_if_else_outdent, "expected @outdent on if else");
+        assert!(has_case_else_start, "expected @start on case else");
+        assert!(has_end_capture, "expected @end on closing delimiters");
     }
 }

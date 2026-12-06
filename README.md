@@ -150,7 +150,7 @@ without touching the outer levels.
 
 ```rust
 let mut parser = tree_sitter::Parser::new();
-parser.set_language(&tree_sitter_al::LANGUAGE.into())?;
+parser.set_language(&tree_sitter_al_bc::LANGUAGE.into())?;
 # Ok::<(), tree_sitter::LanguageError>(())
 ```
 

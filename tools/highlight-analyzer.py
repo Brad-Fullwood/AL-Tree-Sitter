@@ -27,10 +27,22 @@ QUERIES_DIR = GRAMMAR_ROOT / "queries"
 HIGHLIGHTS_SCM = QUERIES_DIR / "highlights.scm"
 
 
+def byte_col_to_char_col(line: str, byte_col: int) -> int:
+    """Convert a UTF-8 byte column from tree-sitter to a Python character index."""
+    if byte_col <= 0:
+        return 0
+    raw = line.encode("utf-8")
+    if byte_col >= len(raw):
+        return len(line)
+    return len(raw[:byte_col].decode("utf-8", errors="ignore"))
+
+
 def run_tree_sitter_query(file_path: str, query_file: str) -> str:
     """Run tree-sitter query and return captures."""
+    resolved_file = str(Path(file_path).resolve())
+    resolved_query = str(Path(query_file).resolve())
     result = subprocess.run(
-        ["tree-sitter", "query", query_file, file_path, "--captures"],
+        ["tree-sitter", "query", resolved_query, resolved_file, "--captures"],
         capture_output=True,
         text=True,
         cwd=GRAMMAR_ROOT
@@ -70,7 +82,7 @@ def add_text_to_captures(captures: List[Dict], file_path: str) -> List[Dict]:
     if captures and "text" in captures[0] and captures[0]["text"]:
         return captures
 
-    with open(file_path, 'r') as f:
+    with open(file_path, 'r', encoding='utf-8') as f:
         lines = f.readlines()
 
     for cap in captures:
@@ -82,7 +94,9 @@ def add_text_to_captures(captures: List[Dict], file_path: str) -> List[Dict]:
 
         if start["row"] == end["row"]:
             line = lines[start["row"]] if start["row"] < len(lines) else ""
-            cap["text"] = line[start["col"]:end["col"]]
+            s_col = byte_col_to_char_col(line, start["col"])
+            e_col = byte_col_to_char_col(line, end["col"])
+            cap["text"] = line[s_col:e_col]
         else:
             text_parts = []
             for row in range(start["row"], end["row"] + 1):
@@ -90,9 +104,9 @@ def add_text_to_captures(captures: List[Dict], file_path: str) -> List[Dict]:
                     break
                 line = lines[row]
                 if row == start["row"]:
-                    text_parts.append(line[start["col"]:])
+                    text_parts.append(line[byte_col_to_char_col(line, start["col"]):])
                 elif row == end["row"]:
-                    text_parts.append(line[:end["col"]])
+                    text_parts.append(line[:byte_col_to_char_col(line, end["col"])])
                 else:
                     text_parts.append(line)
             cap["text"] = "".join(text_parts).strip()
@@ -177,15 +191,18 @@ def format_text_output(captures: List[Dict], file_path: str) -> str:
 
 def analyze_missing_highlights(captures: List[Dict], file_path: str) -> Dict:
     """Analyze what tokens are NOT highlighted (might need captures)."""
-    with open(file_path, 'r') as f:
+    with open(file_path, 'r', encoding='utf-8') as f:
         content = f.read()
         lines = content.split('\n')
 
     covered = set()
     for cap in captures:
         for row in range(cap["start"]["row"], cap["end"]["row"] + 1):
-            start_col = cap["start"]["col"] if row == cap["start"]["row"] else 0
-            end_col = cap["end"]["col"] if row == cap["end"]["row"] else len(lines[row]) if row < len(lines) else 0
+            if row >= len(lines):
+                break
+            line = lines[row]
+            start_col = byte_col_to_char_col(line, cap["start"]["col"]) if row == cap["start"]["row"] else 0
+            end_col = byte_col_to_char_col(line, cap["end"]["col"]) if row == cap["end"]["row"] else len(line)
             for col in range(start_col, end_col):
                 covered.add((row, col))
 
@@ -240,11 +257,14 @@ def main():
         print(f"Error: Query file not found: {args.query}", file=sys.stderr)
         sys.exit(1)
 
+    file_path = str(Path(args.file).resolve())
+    query_path = str(Path(args.query).resolve())
+
     try:
-        captures = parse_captures(run_tree_sitter_query(args.file, args.query))
+        captures = parse_captures(run_tree_sitter_query(file_path, query_path))
     except RuntimeError as error:
         parser.error(str(error))
-    captures = add_text_to_captures(captures, args.file)
+    captures = add_text_to_captures(captures, file_path)
 
     if args.json:
         output_data = {

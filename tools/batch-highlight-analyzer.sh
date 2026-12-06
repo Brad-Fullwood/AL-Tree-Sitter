@@ -17,7 +17,10 @@ if [[ ! -d $input_dir ]]; then
     exit 1
 fi
 
-mapfile -d '' files < <(find "$input_dir" -type f -name '*.al' -print0 | sort -z)
+abs_input_dir=$(cd "$input_dir" && pwd)
+readonly abs_input_dir
+
+mapfile -d '' files < <(find "$abs_input_dir" -type f -name '*.al' -print0 | sort -z)
 if (( ${#files[@]} == 0 )); then
     echo "no AL files found under $input_dir" >&2
     exit 1
