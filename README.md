@@ -16,6 +16,13 @@ The Rust binding requires a stable Rust toolchain:
 cargo test
 ```
 
+`cargo test` runs the binding tests and the shipped queries over every entry in
+`test/corpus/`. Each entry must parse without an error, except those whose
+expected tree holds an `ERROR` or `MISSING` node, which the tests list by name.
+These tests use the tree-sitter runtime 0.25, the version the parent AL
+language server embeds, so they check the parser in the runtime that loads it
+natively. The corpus step below uses the 0.26 CLI.
+
 Fixture and repository validation also require the
 [`tree-sitter` CLI](https://tree-sitter.github.io/tree-sitter/cli/installation.html)
 at the exact version recorded in `.tree-sitter-cli-version`. The exact pin is

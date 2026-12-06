@@ -11,8 +11,10 @@
 //! one Zed shows. A capture on a wrapper node only shows on leaves inside it
 //! that have no capture of their own.
 //!
-//! Entries whose tree has an error (`recovery.txt`) are skipped, since the
-//! leaves inside an `ERROR` node have no role to check.
+//! Entries whose expected tree holds an `ERROR` or `MISSING` node, or that
+//! carry a `:skip` or `:error` attribute, are left out and listed by name,
+//! since the leaves inside an `ERROR` node have no role to check. Every other
+//! entry must parse without an error in this runtime.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
@@ -23,6 +25,9 @@ struct Entry {
     file: String,
     name: String,
     source: String,
+    /// The expected tree holds an error, or the entry is marked `:skip` or
+    /// `:error`.
+    excluded: bool,
 }
 
 struct Parsed {
@@ -30,7 +35,8 @@ struct Parsed {
     tree: Tree,
 }
 
-/// Every corpus entry without a parse error, in file order.
+/// Every corpus entry that is not marked to hold an error, in file order.
+/// Each must parse without an error.
 fn corpus() -> Vec<Parsed> {
     let dir = format!("{}/test/corpus", env!("CARGO_MANIFEST_DIR"));
     let mut paths: Vec<_> = std::fs::read_dir(&dir)
@@ -46,6 +52,8 @@ fn corpus() -> Vec<Parsed> {
         .expect("Error loading AL parser");
 
     let mut out = Vec::new();
+    let mut excluded = Vec::new();
+    let mut failed = Vec::new();
     for path in paths {
         let file = path
             .file_name()
@@ -54,13 +62,24 @@ fn corpus() -> Vec<Parsed> {
             .to_string();
         let text = std::fs::read_to_string(&path).expect("corpus file");
         for entry in split_entries(&file, &text) {
+            if entry.excluded {
+                excluded.push(format!("{}: {}", entry.file, entry.name));
+                continue;
+            }
             let tree = parser.parse(&entry.source, None).expect("parse tree");
-            if !tree.root_node().has_error() {
+            if tree.root_node().has_error() {
+                failed.push(format!("{}: {}", entry.file, entry.name));
+            } else {
                 out.push(Parsed { entry, tree });
             }
         }
     }
-    assert!(out.len() > 100, "only {} corpus entries parsed", out.len());
+    println!("Corpus entries left out because they hold an error: {excluded:#?}");
+    assert!(
+        failed.is_empty(),
+        "these corpus entries have an error in the native runtime: {failed:#?}"
+    );
+    assert!(!out.is_empty(), "no corpus entries found in {dir}");
     out
 }
 
@@ -86,13 +105,18 @@ fn split_entries(file: &str, text: &str) -> Vec<Entry> {
         while j < lines.len() && !lines[j].starts_with("---") {
             j += 1;
         }
-        if !skip {
-            entries.push(Entry {
-                file: file.to_string(),
-                name,
-                source: lines[start..j].join("\n"),
-            });
+        let source = lines[start..j].join("\n");
+        let mut k = j + 1;
+        while k < lines.len() && !lines[k].starts_with("===") {
+            skip |= lines[k].contains("(ERROR") || lines[k].contains("(MISSING");
+            k += 1;
         }
+        entries.push(Entry {
+            file: file.to_string(),
+            name,
+            source,
+            excluded: skip,
+        });
         i = j;
     }
     entries
