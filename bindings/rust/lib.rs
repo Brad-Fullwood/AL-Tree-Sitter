@@ -503,6 +503,25 @@ enum 50101 MyEnum
         }
     }
 
+    #[test]
+    fn table_fields_highlight_the_enum_reference_as_a_type() {
+        let source = r#"table 50100 Parcel
+{
+    fields
+    {
+        field(1; "Delivery Status"; Enum "Parcel Status") { }
+        field(2; Priority; enum ParcelPriority) { }
+    }
+}"#;
+        let highlights = winning_highlights(source);
+        for name in ["\"Parcel Status\"", "ParcelPriority"] {
+            assert_eq!(highlight_of(&highlights, source, name), "type.builtin");
+        }
+        for name in ["\"Delivery Status\"", "Priority"] {
+            assert_eq!(highlight_of(&highlights, source, name), "variable");
+        }
+    }
+
     /// Microsoft colors a report's data item names as variables and a
     /// query's as types.
     #[test]
