@@ -12,6 +12,13 @@
     "tags": ["al-package"]
   },
   {
+    "label": "AL: Build Runtime Package (On-Premises)",
+    "command": "al-explorer",
+    "args": ["runtime-package"],
+    "cwd": "$ZED_DIRNAME",
+    "tags": ["al-runtime-package"]
+  },
+  {
     "label": "AL: Debug Start",
     "command": "al-explorer",
     "args": ["debug", "start", "--ask-tenant"],
