@@ -12,11 +12,11 @@
     "tags": ["al-package"]
   },
   {
-    "label": "AL: Build Runtime Package (On-Premises)",
+    "label": "AL: Build Compiled App (Generated AL)",
     "command": "al-explorer",
-    "args": ["runtime-package"],
+    "args": ["pack-compiled"],
     "cwd": "$ZED_DIRNAME",
-    "tags": ["al-runtime-package"]
+    "tags": ["al-pack-compiled"]
   },
   {
     "label": "AL: Debug Start",
